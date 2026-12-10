@@ -1,6 +1,12 @@
 node_modules/
 data/
+dist/
+coverage/
+.agentready/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
-dist/
+.env
+.env.*
+*.log
+.DS_Store
