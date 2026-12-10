@@ -104,6 +104,28 @@ class DurableClient {
             child.stdin!.write(`${JSON.stringify({ id, op, args })}\n`);
         });
     }
+
+    /**
+     * End the session with the server: hang up stdin, let it close its
+     * harness and exit 0 (as covered by the server test), kill after a grace
+     * period. Called from `session_shutdown`; safe to call any time.
+     */
+    async close(): Promise<void> {
+        const child = this.#child;
+        if (child === undefined || child.exitCode !== null) return;
+        this.#child = undefined;
+        await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+                if (child.exitCode === null) child.kill();
+                resolve();
+            }, 5_000);
+            child.on("exit", () => {
+                clearTimeout(timer);
+                resolve();
+            });
+            child.stdin!.end(); // the server's own "client hung up" path
+        });
+    }
 }
 
 const client = new DurableClient();
@@ -226,6 +248,10 @@ export default function (pi: ExtensionAPI) {
         },
     });
 
+    pi.on("session_shutdown", async () => {
+        await client.close(); // the spawned server closes its storage cleanly and exits
+    });
+
     pi.registerCommand("durable", {
         description: "Show the durable bridge configuration",
         handler: async (_args, ctx) => {
@@ -240,6 +266,7 @@ export default function (pi: ExtensionAPI) {
 // Structural type for pi's ExtensionAPI; pi provides the real one at runtime.
 interface ExtensionAPI {
     registerTool(tool: Record<string, unknown>): unknown;
+    on(event: string, handler: (event: unknown, ctx: unknown) => Promise<void> | void): unknown;
     registerCommand(name: string, command: { description: string; handler: (args: string, ctx: { ui: { notify: (message: string, kind: string) => void } }) => Promise<void> }): unknown;
 }
 

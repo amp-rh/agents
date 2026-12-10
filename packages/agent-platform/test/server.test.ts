@@ -90,11 +90,18 @@ before(async () => {
 });
 
 after(async () => {
-    server.child.kill();
-    await new Promise<void>((resolve) => {
-        if (server.child.exitCode !== null) resolve();
-        else server.child.on("exit", () => resolve());
+    // Closing stdin is how a client ends a session: the server closes its
+    // harness and exits 0 without being killed.
+    server.child.stdin!.end();
+    const exited = new Promise<number>((resolve) => {
+        if (server.child.exitCode !== null) resolve(server.child.exitCode);
+        else server.child.on("exit", (code) => resolve(code ?? -1));
     });
+    const code = await Promise.race([exited, delay(10_000).then(() => {
+        server.child.kill();
+        return -1;
+    })]);
+    assert.equal(code, 0, "the server must exit cleanly when its client hangs up");
     rmSync(dir, { recursive: true, force: true });
 });
 
