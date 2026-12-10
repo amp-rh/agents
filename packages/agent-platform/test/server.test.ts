@@ -133,7 +133,7 @@ describe("durable server protocol", () => {
         const info = await server.request("info");
         assert.ok(info.ok);
         const result = info.result as { ops: string[] };
-        for (const op of ["info", "submit", "result", "conversations", "fork", "approval_requests", "decide", "status", "usage", "configure"]) {
+        for (const op of ["info", "submit", "result", "conversations", "fork", "approval_requests", "decide", "status", "usage", "reports", "configure"]) {
             assert.ok(result.ops.includes(op), `op table missing ${op}`);
         }
     });

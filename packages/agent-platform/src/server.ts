@@ -38,8 +38,11 @@
  *                     its conversationId, usable in submit as conversationId for a separate thread
  *   approval_requests { } → tool calls parked on the approval gate
  *   decide            { taskId, key, allow, note? } → deliver a decision
- *   status            { } → scheduler state, live tasks, open submissions
+ *   status            { } → scheduler state, live tasks, open submissions, fault count
  *   usage             { } → session token and cost totals
+ *   reports           { clear? } → fault reports the server has seen this run (faulted tasks,
+ *                     extension and host errors), newest first, with the error text; clear:true
+ *                     empties the list (reports are in-memory only and reset on restart anyway)
  *   configure         { model } → reconfigure the root conversation's model: "provider/modelId",
  *                     or null to clear (runs then fail no_model until a model is set)
  *
@@ -52,8 +55,9 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AssistantEntry, type Conversation, type ConversationId, type Cursor, type AgentChange, type EntryId, type EntryRecord, type Harness, type Submission, type TaskId } from "@earendil-works/pi-durable";
+import { AssistantEntry, type Conversation, type ConversationId, type Cursor, type AgentChange, type EntryId, type EntryRecord, type Harness, type Report, type Submission, type TaskId } from "@earendil-works/pi-durable";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { describeReport, type ReportListener, reportErrorText } from "./report.ts";
 import {
     Approval,
     createAgentHarness,
@@ -82,6 +86,44 @@ export interface DurableServerOptions {
     readonly model?: string;
     /** When set, requests without this exact token are rejected. */
     readonly token?: string;
+    /** The server's fault book: what the `reports` op serves. Build one from your harness's `onReport`. */
+    readonly reportBook?: ReportBook;
+}
+
+/** One fault the server saw, with when it was seen. */
+export interface RecordedReport {
+    /** `Date.now()` when the reporting harness received the report. */
+    readonly at: number;
+    readonly report: Report;
+}
+
+/** In-flight fault book the server serves through its `reports` op. Embedders wire `onReport` into one. */
+export interface ReportBook {
+    /** Reports seen this run, oldest first; bounded by its owner. */
+    list(): ReadonlyArray<RecordedReport>;
+    /** Total reports ever, kept across clears. */
+    total(): number;
+    /** Drop the list; `total` is unaffected. */
+    clear(): void;
+}
+
+/** A bounded, timestamped fault book for a harness. */
+export function createReportBook(options: { onReport?: ReportListener; limit?: number } = {}): ReportBook & { onReport: ReportListener } {
+    const reports: RecordedReport[] = [];
+    let total = 0;
+    const limit = options.limit ?? 1000;
+    return {
+        onReport(report) {
+            total = total + 1;
+            reports.push({ at: Date.now(), report });
+            if (reports.length > limit) reports.shift();
+        },
+        list: () => [...reports],
+        total: () => total,
+        clear: () => {
+            reports.length = 0;
+        },
+    };
 }
 
 export async function createDurableServer(harness: Harness, options: DurableServerOptions = {}): Promise<DurableServer> {
@@ -243,9 +285,39 @@ export async function createDurableServer(harness: Harness, options: DurableServ
                     requestId: submission.requestId,
                     status: submission.status,
                 })),
+                faults: options.reportBook?.total() ?? 0,
             };
         },
         usage: async () => ({ result: await harness.usage(context) }),
+        reports: async (args) => {
+            const book = options.reportBook;
+            if (book === undefined) return { reports: [], total: 0, cleared: false };
+            const recorded = book.list().map(({ at, report }) => {
+                const entries: Record<string, unknown> = {
+                    at: new Date(at).toISOString(),
+                    kind: report.kind,
+                    summary: describeReport(report),
+                    error: reportErrorText(report.error),
+                };
+                for (const [key, value] of Object.entries({
+                    task: "task" in report && report.task !== undefined
+                        ? { kind: report.task.kind, id: report.task.id, conversationId: report.task.conversationId }
+                        : undefined,
+                    extension: "extension" in report ? report.extension : undefined,
+                    callback: "callback" in report ? report.callback : undefined,
+                    conversationId: "conversationId" in report ? report.conversationId : undefined,
+                    reason: "reason" in report ? report.reason : undefined,
+                    restarts: "restarts" in report ? report.restarts : undefined,
+                })) {
+                    if (value !== undefined) entries[key] = value;
+                }
+                return entries;
+            });
+            recorded.reverse(); // newest first, like the conversations op
+            const cleared = args.clear === true;
+            if (cleared) book.clear();
+            return { reports: recorded, total: book.total(), cleared };
+        },
         configure: async (args) => {
             if (args.model === undefined) throw new Error('"model" is required: "provider/modelId", or null to clear');
             let change: AgentChange; // a given field replaces the stored one
@@ -430,14 +502,19 @@ async function main(): Promise<void> {
         ]);
     }
 
+    // The fault book: every report the harness emits (faulted tasks, extension and
+    // host errors, storage failures) is recorded here in-memory and served by the
+    // reports op. Reports reset on restart; storage survives, faults do not.
+    const book = createReportBook({ limit: 1000 });
     const { harness } = await createAgentHarness({
         file: storage,
         models,
         approvals: noApprovals ? undefined : {},
         attribution: { name: "durable-bridge", url: "https://example.com" },
+        onReport: book.onReport,
     });
 
-    const server = await createDurableServer(harness, { model, token });
+    const server = await createDurableServer(harness, { model, token, reportBook: book });
     const write = (out: string) => process.stdout.write(`${out}\n`);
 
     let buffer = "";

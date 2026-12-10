@@ -158,6 +158,20 @@ export default function (pi: ExtensionAPI) {
     });
 
     pi.registerTool({
+        name: "durable_reports",
+        description:
+            "Fault reports the durable agent's server has seen this run (faulted tasks, extension and host errors, storage failures). Empty when all is well. Check this when a run settles faulted or the server misbehaves.",
+        parameters: Type.Object({
+            clear: Type.Optional(Type.Boolean({ description: "Empty the stored list after reading; the running total is kept. Default false." })),
+        }),
+        exposure: "codemode",
+        async execute(_toolCallId, params) {
+            const result = await client.request("reports", { clear: params.clear ?? false }, { timeoutMs: SHORT });
+            return { content: [{ type: "text", text: pretty(result) }] };
+        },
+    });
+
+    pi.registerTool({
         name: "durable_conversations",
         description: "List the durable agent's conversations (its persistent threads), newest first. No arguments.",
         parameters: Type.Object({}),
@@ -206,12 +220,12 @@ export default function (pi: ExtensionAPI) {
 
     // ---- The router: the only tool declared to the model ----
 
-    const OPERATIONS = ["submit", "result", "conversations", "fork", "approvals", "decide", "status", "usage", "configure"] as const;
+    const OPERATIONS = ["submit", "result", "conversations", "fork", "approvals", "decide", "status", "usage", "reports", "configure"] as const;
 
     pi.registerTool({
         name: "durable",
         description:
-            "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately, or with wait: true streams progress and waits for the settled answer (args: request_id, message, conversation_id?, wait?; by default the task runs on the root conversation, a conversation_id picks a separate thread); result - fetch a submitted task's outcome or answer (args: request_id); conversations - list the durable agent's persistent threads, newest first, ids usable as submit's conversation_id (no args); fork - copy a conversation into a new separate thread with its history and model, for example one thread per project (args: conversation_id?, at?); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args); configure - change the durable agent's model when it is wrong or unavailable (args: model, \"provider/modelId\" or null; consider telling the user before using this).",
+            "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately, or with wait: true streams progress and waits for the settled answer (args: request_id, message, conversation_id?, wait?; by default the task runs on the root conversation, a conversation_id picks a separate thread); result - fetch a submitted task's outcome or answer (args: request_id); conversations - list the durable agent's persistent threads, newest first, ids usable as submit's conversation_id (no args); fork - copy a conversation into a new separate thread with its history and model, for example one thread per project (args: conversation_id?, at?); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args); reports - fault reports the server has seen this run, empty when all is well (args: clear?); configure - change the durable agent's model when it is wrong or unavailable (args: model, \"provider/modelId\" or null; consider telling the user before using this).",
         parameters: Type.Object({
             operation: Type.Union(OPERATIONS.map((operation) => Type.Literal(operation))),
             args: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "The operation's arguments, as above." })),

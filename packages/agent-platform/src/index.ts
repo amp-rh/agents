@@ -1,7 +1,8 @@
 export { createAgentHarness, type AgentHarness, type AgentHarnessOptions } from "./harness.ts";
 export { createDurableBridgeClient, type DurableBridgeClient, type DurableBridgeClientOptions, type DurableBridgeRequestOptions, type DurableBridgeUpdate } from "./client.ts";
 export { resolveServerModels, type ResolvedServerModels, type ResolveServerModelsOptions } from "./models.ts";
-export { createReportSink, type ReportListener } from "./report.ts";
+export { createReportSink, describeReport, reportErrorText, type ReportListener } from "./report.ts";
+export { createDurableServer, createReportBook, type DurableServer, type DurableServerOptions, type RecordedReport, type ReportBook } from "./server.ts";
 export { settingsFromFile, type PlatformSettings, type SettingsSource } from "./settings.ts";
 export { createApprovals, findApprovalRequests, type ApprovalRequest } from "./extensions/approvals.ts";
 export { Approval, JobDone } from "./signals.ts";

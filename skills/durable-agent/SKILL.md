@@ -31,7 +31,12 @@ arguments in `args`:
 - **decide** — `{ task_id, key, allow, note? }` from that list. Ask the user
   before allowing anything destructive; pass their words in `note` when
   refusing.
-- **status** / **usage** — live runs, open submissions, token and cost totals.
+- **status** / **usage** — live runs, open submissions (with their fault
+  count), token and cost totals.
+- **reports** — fault reports the server has seen this run: faulted tasks,
+  extension and host errors, newest first, empty when all is well. Check when a
+  run settles `faulted` or the server misbehaves; `clear: true` empties the
+  stored list after reading (the running total is kept).
 - **configure** — `{ model }`: change the durable agent's root model (e.g.
   when runs answer `no_model` because the configured one is wrong or gone);
   `model: null` clears. Forks keep the model they inherited.

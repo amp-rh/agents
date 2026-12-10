@@ -5,6 +5,16 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.6] - 2026-12-10
+
+- Reports op: fault reports a harness emits - faulted tasks, extension and
+  host errors, storage failures - now reach a bounded in-memory book wired
+  from `onReport` and are served through `reports { clear? }`, newest first
+  with the error text and task identity; `status` carries the fault count.
+  `describeReport`/`reportErrorText` (exported) format a report as one line;
+  `createReportBook` builds a book for any embedder. Reports are per-run
+  (in-memory): storage survives restarts, faults do not.
+
 ## [1.0.5] - 2026-12-10
 
 - Multi-conversation ops: the durable agent is no longer one reserved
