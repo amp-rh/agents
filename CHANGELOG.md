@@ -1,0 +1,22 @@
+# Changelog
+
+Pi shows entries from this file after a package update when the `version`
+field in `package.json` increases. Install this repository through git
+(`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
+to reconcile.
+
+## [1.0.0] - 2026-12-10
+
+- The durable bridge as a pi package: one visible `durable` router tool over
+  callable-only sub-tools (`submit`, `result`, `approvals`, `decide`,
+  `status`, `usage`), served by a server process that owns its SQLite storage.
+- Model-agnostic server: built-in pi-ai providers (`--provider`), custom
+  OpenAI-compatible or Anthropic endpoints (`--models-config`), scripted
+  `--faux` for tests. Platform-conventional storage defaults
+  (`$XDG_DATA_HOME`/`~/.local/share`/`%APPDATA%`).
+- The crash-safe approvals gate parks risky tool calls on the shared
+  `platform.approval` signal; hosts read pending approvals from the task
+  graph, no key hashing duplicated.
+- `npm run verify`: lint, typecheck, 22 tests. Containerized acceptance test
+  (container/) and its runtime-free rehearsal: a fresh pi agent installs and
+  a second session uses the tools.

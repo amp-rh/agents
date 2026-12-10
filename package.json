@@ -1,11 +1,17 @@
 {
-    "name": "agents",
+    "name": "pi-durable-bridge",
+    "version": "1.0.0",
+    "description": "Durable agent harness base and the pi bridge: one durable router tool (submit, result, approvals, decide, status, usage) served by a server process that owns the storage.",
+    "keywords": ["pi-package"],
     "private": true,
     "type": "module",
     "workspaces": [
         "packages/*",
         "apps/*"
     ],
+    "pi": {
+        "extensions": ["./apps/pi-durable-bridge/extension.ts"]
+    },
     "scripts": {
         "verify": "npm run lint && npm run typecheck && npm test",
         "bridge:install": "node --experimental-strip-types scripts/install-pi-bridge.ts",
@@ -23,6 +29,12 @@
     },
     "engines": {
         "node": ">=22.6"
+    },
+    "dependencies": {
+        "@earendil-works/pi-durable": "^1.8.0"
+    },
+    "peerDependencies": {
+        "@earendil-works/pi-ai": "*"
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
