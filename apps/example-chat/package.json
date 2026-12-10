@@ -1,0 +1,18 @@
+{
+    "name": "@your-org/example-chat",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "start": "node --experimental-strip-types src/main.ts"
+    },
+    "dependencies": {
+        "@your-org/agent-platform": "*",
+        "@earendil-works/chord": "^1.8.0",
+        "@earendil-works/pi-ai": "^1.8.0",
+        "@earendil-works/pi-durable": "^1.8.0"
+    },
+    "devDependencies": {
+        "typescript": "^5.9.3"
+    }
+}

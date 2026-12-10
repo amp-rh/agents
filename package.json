@@ -1,0 +1,19 @@
+{
+    "name": "agents",
+    "private": true,
+    "type": "module",
+    "workspaces": [
+        "packages/*",
+        "apps/*"
+    ],
+    "scripts": {
+        "smoke": "node --experimental-strip-types apps/example-chat/src/smoke.ts",
+        "chat": "node --experimental-strip-types apps/example-chat/src/main.ts",
+        "demo:crash": "node --experimental-strip-types apps/example-chat/src/crash-demo.ts crash",
+        "demo:resume": "node --experimental-strip-types apps/example-chat/src/crash-demo.ts resume",
+        "demo:approve": "node --experimental-strip-types apps/example-chat/src/approvals.ts approve",
+        "demo:deny": "node --experimental-strip-types apps/example-chat/src/approvals.ts deny",
+        "demo:approvals": "node --experimental-strip-types apps/example-chat/src/approvals.ts",
+        "typecheck": "tsc --noEmit -p packages/agent-platform/tsconfig.json && tsc --noEmit -p apps/example-chat/tsconfig.json"
+    }
+}
