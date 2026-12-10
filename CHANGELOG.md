@@ -2,7 +2,7 @@
 
 Pi shows entries from this file after a package update when the `version`
 field in `package.json` increases. Install this repository through git
-(`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
+(`pi install git:github.com/amp-rh/agents.git`) and run `pi update --extensions`
 to reconcile.
 
 ## [1.0.10] - 2026-12-10

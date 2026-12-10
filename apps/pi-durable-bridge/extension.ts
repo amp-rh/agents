@@ -3,7 +3,7 @@
  * codemode-exposed sub-tools, each spawning-and-sharing one durable server
  * process that owns the storage (one writer per storage; pi never opens the
  * SQLite file). Shipped in every session through the repo's package
- * manifest (`pi install git:github.com/<you>/<repo>`, update with
+ * manifest (`pi install git:github.com/amp-rh/agents.git`, update with
  * `pi update --extensions`); from a checkout, `npm run bridge:install`
  * symlinks it into `~/.pi/agent/extensions/` (reload in a live session
  * with `/reload`).
