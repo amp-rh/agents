@@ -1,4 +1,5 @@
 export { createAgentHarness, type AgentHarness, type AgentHarnessOptions } from "./harness.ts";
+export { createDurableBridgeClient, type DurableBridgeClient, type DurableBridgeClientOptions, type DurableBridgeRequestOptions, type DurableBridgeUpdate } from "./client.ts";
 export { resolveServerModels, type ResolvedServerModels, type ResolveServerModelsOptions } from "./models.ts";
 export { createReportSink, type ReportListener } from "./report.ts";
 export { settingsFromFile, type PlatformSettings, type SettingsSource } from "./settings.ts";

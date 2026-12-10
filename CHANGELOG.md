@@ -5,6 +5,21 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.4] - 2026-12-10
+
+- The NDJSON protocol client now lives in the package
+  (`createDurableBridgeClient`, packages/agent-platform/src/client.ts):
+  the pi extension imports it instead of hand-rolling the protocol, so
+  the wire format has exactly two tested homes — the client and the
+  server's ops table. New: notifications (update lines tagged with the
+  request id), per-request options (timeout, onUpdate), and robust
+  handoff between close and respawn, all covered by a new test suite.
+- `submit` with `wait: true` streams progress: while the run works, every
+  entry the conversation commits (the answer as it grows, tool results)
+  is emitted as an `{id, update}` line before the request's response;
+  the extension turns them into the tool's partial results, so a long
+  durable run shows live progress in pi.
+
 ## [1.0.3] - 2026-12-10
 
 - The bridge server gains a `configure` op: change the durable agent's

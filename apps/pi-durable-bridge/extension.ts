@@ -17,16 +17,18 @@
  *                           (e.g. "--faux" to serve scripted answers in tests,
  *                           "--no-approvals" to run without the gate).
  *
- * The protocol is the ops table in the server; add a sub-tool here when you
- * add an op there. Sub-tools are `exposure: "codemode"`: never declared to
+ * The protocol is the ops table in the server, and the client for it lives
+ * in @your-org/agent-platform (`createDurableBridgeClient`): this extension
+ * imports it instead of speaking NDJSON itself. Add a sub-tool here when the
+ * server gains an op. Sub-tools are `exposure: "codemode"`: never declared to
  * the model, called by the router via ctx.executeTool(), which validates
  * each sub-tool's arguments as if the model had issued them.
  */
-import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { createDurableBridgeClient } from "@your-org/agent-platform";
 import { Type } from "typebox";
 
 const SERVER = process.env.DURABLE_BRIDGE_SERVER ?? resolve(import.meta.dirname, "../../packages/agent-platform/src/server.ts");
@@ -36,103 +38,13 @@ const MODEL = process.env.DURABLE_BRIDGE_MODEL;
 // and only requests carrying it are honored (server-side: --token).
 const TOKEN = randomBytes(24).toString("hex");
 
-interface Response {
-    id: number;
-    ok: boolean;
-    result?: unknown;
-    error?: string;
-}
-
-/** Minimal NDJSON client for the durable server's stdio protocol. */
-class DurableClient {
-    #child: ChildProcess | undefined;
-    #pending = new Map<number, { resolve: (response: Response) => void; reject: (error: Error) => void }>();
-    #buffer = "";
-    #nextId = 0;
-
-    #spawn(): ChildProcess {
-        if (!existsSync(SERVER)) {
-            throw new Error(
-                `durable bridge server not found at ${SERVER}; set DURABLE_BRIDGE_SERVER to packages/agent-platform/src/server.ts (absolute)`,
-            );
-        }
-        mkdirSync(dirname(STORAGE), { recursive: true });
-        const args = [SERVER, "--storage", STORAGE, "--token", TOKEN];
-        if (MODEL) args.push("--model", MODEL);
-        if (process.env.DURABLE_BRIDGE_ARGS) args.push(...process.env.DURABLE_BRIDGE_ARGS.split(" ").filter((arg) => arg !== ""));
-        const child = spawn(process.execPath, ["--experimental-strip-types", ...args], { stdio: ["pipe", "pipe", "inherit"] });
-        child.stdout!.setEncoding("utf8");
-        child.stdout!.on("data", (chunk: string) => {
-            this.#buffer += chunk;
-            let index: number;
-            while ((index = this.#buffer.indexOf("\n")) >= 0) {
-                const response = JSON.parse(this.#buffer.slice(0, index)) as Response;
-                this.#buffer = this.#buffer.slice(index + 1);
-                const entry = this.#pending.get(response.id);
-                if (entry !== undefined) {
-                    this.#pending.delete(response.id);
-                    entry.resolve(response);
-                }
-            }
-        });
-        const died = (error: Error) => {
-            for (const pending of this.#pending.values()) pending.reject(error);
-            this.#pending.clear();
-        };
-        child.on("exit", (code) => died(new Error(`durable server exited (code ${code})`)));
-        child.on("error", died);
-        this.#child = child;
-        return child;
-    }
-
-    request(op: string, args: object, timeoutMs: number): Promise<unknown> {
-        const alive = this.#child !== undefined && this.#child.exitCode === null && !this.#child.killed;
-        const child = alive ? this.#child : this.#spawn();
-        const id = ++this.#nextId;
-        return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => {
-                this.#pending.delete(id);
-                reject(new Error(`${op} timed out after ${timeoutMs}ms`));
-            }, timeoutMs);
-            this.#pending.set(id, {
-                resolve: (response) => {
-                    clearTimeout(timer);
-                    if (response.ok) resolve(response.result);
-                    else reject(new Error(response.error ?? "unknown server error"));
-                },
-                reject: (error) => {
-                    clearTimeout(timer);
-                    reject(error);
-                },
-            });
-            child.stdin!.write(`${JSON.stringify({ id, op, args, token: TOKEN })}\n`);
-        });
-    }
-
-    /**
-     * End the session with the server: hang up stdin, let it close its
-     * harness and exit 0 (as covered by the server test), kill after a grace
-     * period. Called from `session_shutdown`; safe to call any time.
-     */
-    async close(): Promise<void> {
-        const child = this.#child;
-        if (child === undefined || child.exitCode !== null) return;
-        this.#child = undefined;
-        await new Promise<void>((resolve) => {
-            const timer = setTimeout(() => {
-                if (child.exitCode === null) child.kill();
-                resolve();
-            }, 5_000);
-            child.on("exit", () => {
-                clearTimeout(timer);
-                resolve();
-            });
-            child.stdin!.end(); // the server's own "client hung up" path
-        });
-    }
-}
-
-const client = new DurableClient();
+const client = createDurableBridgeClient({
+    server: SERVER,
+    storage: STORAGE,
+    model: MODEL,
+    args: process.env.DURABLE_BRIDGE_ARGS,
+    token: TOKEN,
+});
 const SHORT = 30_000;
 const RUN = 600_000; // a submit waits for its whole run, parked approvals included
 
@@ -152,14 +64,25 @@ export default function (pi: ExtensionAPI) {
                 description: "Stable idempotency key. One id per logically distinct task; resending the same id never duplicates the run.",
             }),
             message: Type.String({ description: "What the durable agent should do.", minLength: 1 }),
-            wait: Type.Optional(Type.Boolean({ description: "Wait for the run to settle instead of returning at once. Default false." })),
+            wait: Type.Optional(Type.Boolean({ description: "Wait for the run to settle instead of returning at once, showing progress while it runs. Default false." })),
         }),
         exposure: "codemode",
-        async execute(_toolCallId, params) {
+        async execute(_toolCallId, params, _signal, onUpdate) {
             const result = await client.request(
                 "submit",
                 { requestId: params.request_id, content: params.message, wait: params.wait ?? false },
-                params.wait === true ? RUN : SHORT,
+                {
+                    timeoutMs: params.wait === true ? RUN : SHORT,
+                    // Progress streaming: entries the conversation commits while the
+                    // run works arrive as partial results, the settled record is the final one.
+                    onUpdate:
+                        params.wait === true && onUpdate !== undefined
+                            ? (update) => {
+                                  const text = update.text ?? `[${update.kind}]`;
+                                  onUpdate({ content: [{ type: "text", text }], details: undefined });
+                              }
+                            : undefined,
+                },
             );
             return { content: [{ type: "text", text: pretty(result) }] };
         },
@@ -173,7 +96,7 @@ export default function (pi: ExtensionAPI) {
         }),
         exposure: "codemode",
         async execute(_toolCallId, params) {
-            const result = await client.request("result", { requestId: params.request_id }, SHORT);
+            const result = await client.request("result", { requestId: params.request_id }, { timeoutMs: SHORT });
             return { content: [{ type: "text", text: pretty(result) }] };
         },
     });
@@ -184,7 +107,7 @@ export default function (pi: ExtensionAPI) {
         parameters: Type.Object({}),
         exposure: "codemode",
         async execute() {
-            const result = await client.request("approval_requests", {}, SHORT);
+            const result = await client.request("approval_requests", {}, { timeoutMs: SHORT });
             return { content: [{ type: "text", text: pretty(result) }] };
         },
     });
@@ -202,7 +125,7 @@ export default function (pi: ExtensionAPI) {
         async execute(_toolCallId, params) {
             const args: Record<string, unknown> = { taskId: params.task_id, key: params.key, allow: params.allow };
             if (params.note !== undefined) args.note = params.note;
-            const result = await client.request("decide", args, SHORT);
+            const result = await client.request("decide", args, { timeoutMs: SHORT });
             return { content: [{ type: "text", text: pretty(result) }] };
         },
     });
@@ -213,7 +136,7 @@ export default function (pi: ExtensionAPI) {
         parameters: Type.Object({}),
         exposure: "codemode",
         async execute() {
-            const result = await client.request("status", {}, SHORT);
+            const result = await client.request("status", {}, { timeoutMs: SHORT });
             return { content: [{ type: "text", text: pretty(result) }] };
         },
     });
@@ -224,7 +147,7 @@ export default function (pi: ExtensionAPI) {
         parameters: Type.Object({}),
         exposure: "codemode",
         async execute() {
-            const result = await client.request("usage", {}, SHORT);
+            const result = await client.request("usage", {}, { timeoutMs: SHORT });
             return { content: [{ type: "text", text: pretty(result) }] };
         },
     });
@@ -240,7 +163,7 @@ export default function (pi: ExtensionAPI) {
         }),
         exposure: "codemode",
         async execute(_toolCallId, params) {
-            const result = await client.request("configure", { model: params.model }, SHORT);
+            const result = await client.request("configure", { model: params.model }, { timeoutMs: SHORT });
             return { content: [{ type: "text", text: pretty(result) }] };
         },
     });
@@ -252,15 +175,16 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
         name: "durable",
         description:
-            "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately (args: request_id, message, wait?); result - fetch a submitted task's outcome or answer (args: request_id); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args); configure - change the durable agent's model when it is wrong or unavailable (args: model, \"provider/modelId\" or null; consider telling the user before using this).",
+            "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately, or with wait: true streams progress and waits for the settled answer (args: request_id, message, wait?); result - fetch a submitted task's outcome or answer (args: request_id); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args); configure - change the durable agent's model when it is wrong or unavailable (args: model, \"provider/modelId\" or null; consider telling the user before using this).",
         parameters: Type.Object({
             operation: Type.Union(OPERATIONS.map((operation) => Type.Literal(operation))),
             args: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "The operation's arguments, as above." })),
         }),
         reachesTools: () => "all",
-        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+        async execute(_toolCallId, params, signal, onUpdate, ctx) {
             // executeTool returns an outcome wrapper; the nested result is what the model must see.
-            const outcome = await ctx.executeTool(`durable_${params.operation}`, params.args ?? {}, { signal });
+            // onUpdate flows to the sub-tool (durable_submit turns wait:true progress into partial results).
+            const outcome = await ctx.executeTool(`durable_${params.operation}`, params.args ?? {}, { signal, onUpdate });
             return {
                 content: outcome.result.content ?? [],
                 isError: outcome.isError || outcome.result.isError === true,

@@ -68,7 +68,7 @@ builders and passed to `createAgentHarness({ extensions: [...] })`; see
   (`apps/pi-durable-bridge/`, symlinked into `~/.pi/agent/extensions/`) exposes the harness as
   one router tool over stdio JSON to a server process that owns the storage; see
   [`packages/agent-platform/src/server.ts`](packages/agent-platform/src/server.ts) for the op
-  protocol (`submit` with `wait`, `result`, `approval_requests`, `decide`, `status`, `usage`, `configure`); started with `--token`, the server rejects requests without it.
+  protocol (`submit` with `wait`, `result`, `approval_requests`, `decide`, `status`, `usage`, `configure`); started with `--token`, the server rejects requests without it; a `wait: true` submit streams `{id, update}` progress lines before its response, and `createDurableBridgeClient` in the package speaks the whole protocol, so embedders never re-implement it.
 
 ## Requirements
 

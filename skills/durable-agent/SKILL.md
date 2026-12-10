@@ -12,7 +12,10 @@ arguments in `args`:
 - **submit** — `{ request_id, message }`. Returns immediately; the run may
   park for approval. Never invent a request_id twice: it is the idempotency
   key, and resending it returns the existing submission instead of starting
-  another run. Use `wait: true` only for short, expected answers.
+  another run. With `wait: true` the call stays open and streams progress
+  (the answer as it grows, tool activity) before returning the settled
+  result — fine for long runs you will babysit anyway; use it for short,
+  expected answers, and submit/result separately for anything that may park.
 - **result** — `{ request_id }`. Poll until `status: "done"` (the answer is in
   `answer`) or `unanswered` (with its `reason`).
 - **approvals** — list parked tool calls waiting for a person's decision.

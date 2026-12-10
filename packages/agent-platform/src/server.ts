@@ -13,8 +13,14 @@
  *   request:  { "id": <n>, "op": "<name>", "args": { ... }, "token": "<secret>"? }
  *   response: { "id": <n>, "ok": true, "result": <json> }
  *             | { "id": <n>, "ok": false, "error": "<message>" }
+ *   update:   { "id": <n>, "update": { "kind": "...", "text"?, "data"? } }
+ *             progress notifications of the request with that id, emitted
+ *             while a wait:true submit runs: one per entry the conversation
+ *             commits (user messages, the answer as it grows, tool results),
+ *             before the request's response line
+ *   malformed JSON request line → { "id": null, "ok": false, error }
  *
- * Requests are handled concurrently; responses carry the request's id.
+ * Requests are handled concurrently; responses and updates carry the request's id.
  * When the server is started with --token, every request must carry that
  * exact token or it is rejected before the op runs.
  *
@@ -40,7 +46,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AssistantEntry, type AgentChange, type Harness, type Submission, type TaskId } from "@earendil-works/pi-durable";
+import { AssistantEntry, type AgentChange, type EntryRecord, type Harness, type Submission, type TaskId } from "@earendil-works/pi-durable";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import {
     Approval,
@@ -82,17 +88,40 @@ export async function createDurableServer(harness: Harness, options: DurableServ
     const submissions = new Map<string, Submission>();
 
     // Ops return values the server JSON-encodes on the way out; an op throws
-    // and its message becomes the error response.
-    const ops: Record<string, (args: ProtocolRequest["args"]) => Promise<unknown>> = {
+    // and its message becomes the error response. Each op may also receive a
+    // notify callback: progress notifications for its own request id.
+    const ops: Record<string, (args: ProtocolRequest["args"], notify: (update: object) => void) => Promise<unknown>> = {
         info: async () => ({ server: "durable-bridge", auth: options.token !== undefined, ops: Object.keys(ops) }),
-        submit: async (args) => {
+        submit: async (args, notify) => {
             const requestId = expectString(args.requestId, "requestId");
             const content = expectString(args.content, "content");
             const wait = args.wait !== false; // default: the server waits, so plain clients get answers
             const submission = await root.submit({ type: "input", content, requestId }, context);
             submissions.set(requestId, submission);
             if (!wait) return { submissionId: submission.id, status: (await submission.status(context)).status };
-            const settled = await submission.wait(context);
+            // Progress streaming (best effort): watch the conversation while the
+            // run works and forward each entry it commits as an update notification.
+            // Progress commits are deferred, but watches see them at once.
+            const watch = await root.watch(context);
+            const seen = new Set(watch.value.entries.map((entry) => entry.id));
+            watch.start(async (call) => {
+                if (call.kind !== "value") return;
+                try {
+                    for (const entry of call.value.entries) {
+                        if (seen.has(entry.id)) continue;
+                        seen.add(entry.id);
+                        notify(entryUpdate(entry));
+                    }
+                } catch {
+                    // Progress is best effort; the response below is the contract.
+                }
+            });
+            let settled: Awaited<ReturnType<Submission["wait"]>>;
+            try {
+                settled = await submission.wait(context);
+            } finally {
+                await watch.stop(); // before the answer entry is committed below, so no duplicate update
+            }
             if (settled.status === "done" && settled.type === "input") {
                 const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
                 return { submissionId: submission.id, status: "done", answer: entryText(answer) };
@@ -190,7 +219,10 @@ export async function createDurableServer(harness: Harness, options: DurableServ
                 return;
             }
             try {
-                respond({ ok: true, result: await op(parsed.args ?? {}) });
+                const notify = (update: object) => {
+                    if (parsed.id !== null) write(line({ id: parsed.id, update }));
+                };
+                respond({ ok: true, result: await op(parsed.args ?? {}, notify) });
             } catch (error) {
                 respond({ ok: false, error: error instanceof Error ? error.message : String(error) });
             }
@@ -202,6 +234,21 @@ export async function createDurableServer(harness: Harness, options: DurableServ
 
 function line(value: object): string {
     return JSON.stringify(value);
+}
+
+/**
+ * One progress update: an entry the conversation committed while a wait:true
+ * submit was running. `text` is present when the entry carries text blocks
+ * (the answer as it grows, a tool result); tool results keep their raw `data`.
+ * Entry kinds pi-durable commits: "pi.user", "pi.assistant", "pi.tool-result",
+ * "pi.system", ...
+ */
+function entryUpdate(entry: EntryRecord): { kind: string; text?: string; data?: unknown } {
+    const update: { kind: string; text?: string; data?: unknown } = { kind: entry.kind };
+    const text = entryText(entry);
+    if (text !== "") update.text = text;
+    if (entry.kind === "pi.tool-result" && entry.data !== undefined) update.data = entry.data;
+    return update;
 }
 
 function expectString(value: unknown, field: string): string {
