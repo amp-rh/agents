@@ -10,6 +10,8 @@ Durable agent infrastructure monorepo: a shared, portable harness base
 | `packages/agent-platform/` | The harness base. **Single entrypoint:** `createAgentHarness()`; builders (`defineTool`, `defineExtension`, `defineSignal`, `defineDoc`, `defineTask`, `hook`, `section`, `wrapTool`) are re-exported from `src/index.ts` — import from this package, not from pi-durable. `src/server.ts` is the durable server: the process that owns a storage and serves ops over stdio JSON. |
 | `apps/example-chat/` | Demo app: chat, crash/resume, approvals gate end to end (scripted faux model, no API key). |
 | `apps/pi-durable-bridge/` | The pi extension: one visible `durable` router tool over codemode sub-tools (`submit`, `result`, `approvals`, `decide`, `status`, `usage`), spawning the server as a child that owns the storage. |
+| `container/` | The containerized acceptance test (`Dockerfile`, `test-pi-bridge.sh`) and its runtime-free rehearsal (`rehearsal.sh`). |
+| `scripts/` | `install-pi-bridge.ts`, run as `npm run bridge:install` / `bridge:uninstall`. |
 | `docs/adr/` | Architecture decision records. Read 0001 before changing the platform's shape. |
 | `data/` | SQLite storages created by demos. Never committed; never open one from two processes. |
 
@@ -59,8 +61,20 @@ The pi bridge (durable tooling served in every pi session by default):
 # child process; the server owns its SQLite storage (default
 # ~/.pi/agent/data/durable-bridge.sqlite) — pi never opens the file itself.
 # Configure with DURABLE_BRIDGE_SERVER, _STORAGE, _MODEL, _ARGS env vars.
+# A model is required: DURABLE_BRIDGE_MODEL="provider/model-id" plus a
+# DURABLE_BRIDGE_ARGS="--provider openai" (built-ins read OPENAI_API_KEY etc.)
+# or "--models-config /path/models.json" for custom OpenAI-compatible
+# endpoints (format: packages/agent-platform/src/models.ts).
 # Add a new operation: extend the ops table in packages/agent-platform/src/server.ts
 # and register a matching codemode sub-tool in apps/pi-durable-bridge/extension.ts.
+```
+
+The containerized acceptance test (a fresh, npm-installed pi agent installs
+the bridge and uses the tools; `FAUX=1` needs no model credentials):
+
+```bash
+./container/test-pi-bridge.sh     # requires docker or podman
+./container/rehearsal.sh          # same isolation, no container runtime needed
 ```
 
 ## Agent access

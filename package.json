@@ -8,6 +8,8 @@
     ],
     "scripts": {
         "verify": "npm run lint && npm run typecheck && npm test",
+        "bridge:install": "node --experimental-strip-types scripts/install-pi-bridge.ts",
+        "bridge:uninstall": "node --experimental-strip-types scripts/install-pi-bridge.ts --uninstall",
         "lint": "eslint .",
         "test": "node --experimental-strip-types --test \"packages/*/test/*.test.ts\"",
         "smoke": "node --experimental-strip-types apps/example-chat/src/smoke.ts",
