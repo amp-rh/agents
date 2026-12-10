@@ -5,6 +5,11 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.9] - 2026-12-10
+
+- Sharpen durable_configure's model: null guidance: clearing leaves the
+  thread without a model (no_model), it does not reset to a default.
+
 ## [1.0.8] - 2026-12-10
 
 - Per-thread configure: configure { model, conversationId? } re-models a

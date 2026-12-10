@@ -205,7 +205,7 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
         name: "durable_configure",
         description:
-            "Reconfigure a durable conversation's model: use this when the configured model is wrong or unavailable (runs answer no_model). model: \"provider/modelId\" to set, or null to clear. Default: the root conversation (every subsequent run); conversation_id: re-model that thread alone. Per-conversation models are pinned at fork time, so this does not retroactively change existing forks.",
+            "Reconfigure a durable conversation's model: use this when the configured model is wrong or unavailable (runs answer no_model). model: \"provider/modelId\" to set, or null to clear — clearing leaves the thread without a model, so its runs answer no_model until one is set. Default: the root conversation (every subsequent run); conversation_id: re-model that thread alone. Per-conversation models are pinned at fork time, so this does not retroactively change existing forks.",
         parameters: Type.Object({
             model: Type.Union([Type.String(), Type.Null()], {
                 description: 'The new model, e.g. "openai/gpt-5.2"; or null to clear.',
