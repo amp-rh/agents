@@ -16,7 +16,7 @@ import * as readline from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AssistantEntry } from "@earendil-works/pi-durable";
-import { Approval, createAgentHarness, findApprovalRequests, type ApprovalRequest } from "@your-org/agent-platform";
+import { Approval, createAgentHarness, entryText, findApprovalRequests, type ApprovalRequest } from "@your-org/agent-platform";
 import { createFauxModels, FAUX_MODEL, fauxAssistantMessage, fauxToolCall } from "./faux-models.ts";
 
 const command = process.argv[2];
@@ -80,15 +80,7 @@ console.log(`signal delivered: ${result}\n`);
 const settled = await submitted.wait(context);
 if (settled.status === "done" && settled.type === "input") {
     const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
-    const message = answer?.model?.[0];
-    const text =
-        typeof message?.content === "string"
-            ? message.content
-            : (message?.content ?? [])
-                  .filter((block): block is { type: "text"; text: string } => block.type === "text")
-                  .map((block) => block.text)
-                  .join(" ");
-    console.log(`answer: ${text}`);
+    console.log(`answer: ${entryText(answer)}`);
 } else if (settled.status === "unanswered") {
     console.error(`unanswered (${settled.reason})`);
     process.exitCode = 1;

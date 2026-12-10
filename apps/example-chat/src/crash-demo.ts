@@ -15,8 +15,8 @@
  */
 import { rmSync } from "node:fs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AssistantEntry, type EntryRecord } from "@earendil-works/pi-durable";
-import { createAgentHarness } from "@your-org/agent-platform";
+import { AssistantEntry } from "@earendil-works/pi-durable";
+import { createAgentHarness, entryText } from "@your-org/agent-platform";
 import { createFauxModels, FAUX_MODEL, fauxAssistantMessage } from "./faux-models.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -44,15 +44,6 @@ async function open() {
     });
 }
 
-function textOf(entry: EntryRecord): string {
-    const message = entry.model?.[0];
-    if (message === undefined) return "";
-    if (typeof message.content === "string") return message.content;
-    return message.content
-        .filter((block): block is { type: "text"; text: string } => block.type === "text")
-        .map((block) => block.text)
-        .join(" ");
-}
 
 const command = process.argv[2] ?? "crash";
 
@@ -83,7 +74,7 @@ if (command === "crash") {
     const settled = await submission.wait(context);
     if (settled.status === "done" && settled.type === "input") {
         const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
-        const text = answer !== undefined ? textOf(answer) : "";
+        const text = answer !== undefined ? entryText(answer) : "";
         console.log(`answer (${text.length} chars): ${text.slice(0, 120)}...\n`);
     }
 
@@ -92,7 +83,7 @@ if (command === "crash") {
     for (const entry of page.items) {
         const message = entry.model?.[0];
         const stop = message !== undefined && "stopReason" in message ? ` (stopReason: ${message.stopReason})` : "";
-        const text = textOf(entry);
+        const text = entryText(entry);
         console.log(`  ${entry.kind}${stop}${text !== "" ? `: ${text.slice(0, 60)}${text.length > 60 ? "..." : ""}` : ""}`);
     }
     await harness.close(context);
