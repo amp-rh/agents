@@ -133,7 +133,7 @@ describe("durable server protocol", () => {
         const info = await server.request("info");
         assert.ok(info.ok);
         const result = info.result as { ops: string[] };
-        for (const op of ["info", "submit", "result", "approval_requests", "decide", "status", "usage", "configure"]) {
+        for (const op of ["info", "submit", "result", "conversations", "fork", "approval_requests", "decide", "status", "usage", "configure"]) {
             assert.ok(result.ops.includes(op), `op table missing ${op}`);
         }
     });
@@ -220,6 +220,112 @@ describe("durable server protocol", () => {
         assert.equal((info.result as { auth: boolean }).auth, false); // no --token on this server
     });
 });
+
+describe("durable server multi-conversation ops", () => {
+    interface Listed {
+        id: number;
+        root?: boolean;
+        parent?: { conversationId: number; at: number };
+    }
+
+    it("rejects unknown and malformed conversation ids", async () => {
+        const unknownSubmit = await server.request("submit", { requestId: "mult:test-unknown", content: "hi", conversationId: 999_999 });
+        assert.equal(unknownSubmit.ok, false);
+        assert.match(unknownSubmit.error!, /unknown conversationId 999999/);
+
+        const unknownFork = await server.request("fork", { conversationId: 999_999 });
+        assert.equal(unknownFork.ok, false);
+        assert.match(unknownFork.error!, /unknown conversationId 999999/);
+
+        for (const bad of ["x", 0, -1, 3.5, null]) {
+            const response = await server.request("fork", { conversationId: bad });
+            assert.equal(response.ok, false, `fork accepted conversationId ${JSON.stringify(bad)}`);
+        }
+        const badAt = await server.request("fork", { at: "x" });
+        assert.equal(badAt.ok, false);
+        assert.match(badAt.error!, /"at" must be a positive integer id/);
+    });
+
+    it("lists conversations, root flagged, newest first", async () => {
+        const response = await server.request("conversations");
+        assert.ok(response.ok, response.error);
+        const { conversations, cursor } = response.result as { conversations: Listed[]; cursor: unknown };
+        assert.ok(Array.isArray(conversations));
+        const root = conversations.find((record) => record.root === true);
+        assert.ok(root !== undefined, "the reserved root conversation is not flagged");
+        assert.equal(cursor, null); // the few conversations so far fit one page
+    });
+
+    it("forks the root and runs a task on the fork", async () => {
+        const listed = (await server.request("conversations")).result as { conversations: Listed[] };
+        const rootId = (listed.conversations.find((record) => record.root === true))!.id;
+
+        const forked = await server.request("fork", {}); // defaults: the root, through its newest entry
+        assert.ok(forked.ok, forked.error);
+        const forkA = forked.result as { conversationId: number; forkedFrom: number; at: number };
+        assert.notEqual(forkA.conversationId, rootId);
+        assert.equal(forkA.forkedFrom, rootId);
+        assert.ok(Number.isInteger(forkA.at));
+
+        // The fork is listed with its parent ancestry.
+        const afterFork = (await server.request("conversations")).result as { conversations: Listed[] };
+        const record = afterFork.conversations.find((entry) => entry.id === forkA.conversationId);
+        assert.ok(record !== undefined, "the fork is not listed");
+        assert.equal(record.parent!.conversationId, rootId);
+
+        // A task on the fork settles with its own answer, on that conversation.
+        const submitted = await server.request("submit", { requestId: "mult:thread-a", content: "hi", conversationId: forkA.conversationId, wait: false });
+        assert.ok(submitted.ok, submitted.error);
+        assert.equal((submitted.result as { conversationId: number }).conversationId, forkA.conversationId);
+        await pollResult("mult:thread-a", "Answered in the first forked thread.");
+    });
+
+    it("keeps threads separate and the root working", async () => {
+        const forked = await server.request("fork", {});
+        assert.ok(forked.ok, forked.error);
+        const forkB = forked.result as { conversationId: number };
+
+        // Two threads in flight: the root keeps answering while a fork runs its own task.
+        await server.request("submit", { requestId: "mult:thread-b", content: "hi", conversationId: forkB.conversationId, wait: false });
+        await server.request("submit", { requestId: "mult:root", content: "hi", wait: false });
+        await pollResult("mult:thread-b", undefined);
+        await pollResult("mult:root", undefined);
+        const answerA = JSON.stringify(((await server.request("result", { requestId: "mult:thread-a" })).result as { answer: string }).answer);
+        assert.notEqual(answerA, "undefined", "the earlier fork's answer disappeared");
+    });
+
+    it("paginates the conversation list through cursors", async () => {
+        const seen: number[] = [];
+        let cursor: object | null = null;
+        for (let page = 0; page < 10; page++) {
+            const response = await server.request("conversations", { limit: 1, ...(cursor === null ? {} : { cursor }) });
+            assert.ok(response.ok, response.error);
+            const result = response.result as { conversations: Listed[]; cursor: object | null };
+            seen.push(...result.conversations.map((record) => record.id));
+            cursor = result.cursor;
+            if (cursor === null) break;
+        }
+        assert.ok(new Set(seen).size === seen.length, "a conversation appears twice across pages");
+        assert.ok(seen.length >= 3, `expected at least three conversations, saw ${seen.length}`);
+    });
+});
+
+/** Poll a submission's result until settled; expects `answer` when given. */
+async function pollResult(requestId: string, answer: string | undefined): Promise<void> {
+    for (let attempt = 0; attempt < 150; attempt++) {
+        const response = await server.request("result", { requestId });
+        if (response.ok) {
+            const result = response.result as { status: string; answer?: string };
+            if (result.status === "done") {
+                if (answer !== undefined) assert.equal(result.answer, answer);
+                return;
+            }
+            if (result.status === "unanswered") throw new Error(`request ${requestId} settled unanswered`);
+        }
+        await delay(100);
+    }
+    throw new Error(`request ${requestId} never settled`);
+}
 
 describe("durable server token auth", () => {
     const secret = `test-secret-${Math.random().toString(36).slice(2)}`;

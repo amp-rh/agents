@@ -64,13 +64,18 @@ export default function (pi: ExtensionAPI) {
                 description: "Stable idempotency key. One id per logically distinct task; resending the same id never duplicates the run.",
             }),
             message: Type.String({ description: "What the durable agent should do.", minLength: 1 }),
+            conversation_id: Type.Optional(
+                Type.Integer({ description: "Conversation to run the task on (id from durable_conversations/durable_fork). Default: the root conversation." }),
+            ),
             wait: Type.Optional(Type.Boolean({ description: "Wait for the run to settle instead of returning at once, showing progress while it runs. Default false." })),
         }),
         exposure: "codemode",
         async execute(_toolCallId, params, _signal, onUpdate) {
+            const args: Record<string, unknown> = { requestId: params.request_id, content: params.message };
+            if (params.conversation_id !== undefined) args.conversationId = params.conversation_id;
             const result = await client.request(
                 "submit",
-                { requestId: params.request_id, content: params.message, wait: params.wait ?? false },
+                { ...args, wait: params.wait ?? false },
                 {
                     timeoutMs: params.wait === true ? RUN : SHORT,
                     // Progress streaming: entries the conversation commits while the
@@ -153,6 +158,37 @@ export default function (pi: ExtensionAPI) {
     });
 
     pi.registerTool({
+        name: "durable_conversations",
+        description: "List the durable agent's conversations (its persistent threads), newest first. No arguments.",
+        parameters: Type.Object({}),
+        exposure: "codemode",
+        async execute() {
+            const result = await client.request("conversations", {}, { timeoutMs: SHORT });
+            return { content: [{ type: "text", text: pretty(result) }] };
+        },
+    });
+
+    pi.registerTool({
+        name: "durable_fork",
+        description:
+            "Fork a durable conversation: a new conversation inheriting the source's history and model, running as its own separate thread. The source keeps working untouched.",
+        parameters: Type.Object({
+            conversation_id: Type.Optional(
+                Type.Integer({ description: "Conversation to fork (id from durable_conversations). Default: the root conversation." }),
+            ),
+            at: Type.Optional(Type.Integer({ description: "Entry id through which history is inherited. Default: the newest entry." })),
+        }),
+        exposure: "codemode",
+        async execute(_toolCallId, params) {
+            const args: Record<string, unknown> = {};
+            if (params.conversation_id !== undefined) args.conversationId = params.conversation_id;
+            if (params.at !== undefined) args.at = params.at;
+            const result = await client.request("fork", args, { timeoutMs: SHORT });
+            return { content: [{ type: "text", text: pretty(result) }] };
+        },
+    });
+
+    pi.registerTool({
         name: "durable_configure",
         description:
             "Reconfigure the durable agent's model: use this when the configured model is wrong or unavailable (runs answer no_model). model: \"provider/modelId\" to set, or null to clear.",
@@ -170,12 +206,12 @@ export default function (pi: ExtensionAPI) {
 
     // ---- The router: the only tool declared to the model ----
 
-    const OPERATIONS = ["submit", "result", "approvals", "decide", "status", "usage", "configure"] as const;
+    const OPERATIONS = ["submit", "result", "conversations", "fork", "approvals", "decide", "status", "usage", "configure"] as const;
 
     pi.registerTool({
         name: "durable",
         description:
-            "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately, or with wait: true streams progress and waits for the settled answer (args: request_id, message, wait?); result - fetch a submitted task's outcome or answer (args: request_id); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args); configure - change the durable agent's model when it is wrong or unavailable (args: model, \"provider/modelId\" or null; consider telling the user before using this).",
+            "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately, or with wait: true streams progress and waits for the settled answer (args: request_id, message, conversation_id?, wait?; by default the task runs on the root conversation, a conversation_id picks a separate thread); result - fetch a submitted task's outcome or answer (args: request_id); conversations - list the durable agent's persistent threads, newest first, ids usable as submit's conversation_id (no args); fork - copy a conversation into a new separate thread with its history and model, for example one thread per project (args: conversation_id?, at?); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args); configure - change the durable agent's model when it is wrong or unavailable (args: model, \"provider/modelId\" or null; consider telling the user before using this).",
         parameters: Type.Object({
             operation: Type.Union(OPERATIONS.map((operation) => Type.Literal(operation))),
             args: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "The operation's arguments, as above." })),

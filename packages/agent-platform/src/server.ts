@@ -26,15 +26,21 @@
  *
  * Ops (the table below is the extension point for new operations):
  *   info              server and op list
- *   submit            { requestId, content, wait? } → admit input; wait: false (or unset client
- *                     default) returns the submission status at once, true waits to settle
+ *   submit            { requestId, content, wait?, conversationId? } → admit input on a conversation
+ *                     (default: the reserved root); wait: false (or unset client default) returns the
+ *                     submission status at once, true waits to settle
  *   result            { requestId } → a submission's outcome without waiting, the answer's text
  *                     once settled ("unknown requestId" until this server admitted it)
+ *   conversations     { order?, limit?, cursor? } → every conversation in the storage, newest first
+ *                     (id, parent/owner ancestry), with a backend cursor for the next page
+ *   fork              { conversationId?, at? } → create a conversation that inherits the source's
+ *                     history (through the newest entry, or the entry id `at`) and model; returns
+ *                     its conversationId, usable in submit as conversationId for a separate thread
  *   approval_requests { } → tool calls parked on the approval gate
  *   decide            { taskId, key, allow, note? } → deliver a decision
  *   status            { } → scheduler state, live tasks, open submissions
  *   usage             { } → session token and cost totals
- *   configure         { model } → reconfigure the conversation's model: "provider/modelId",
+ *   configure         { model } → reconfigure the root conversation's model: "provider/modelId",
  *                     or null to clear (runs then fail no_model until a model is set)
  *
  * Model access is layered and model-agnostic: built-in pi-ai providers by id
@@ -46,7 +52,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AssistantEntry, type AgentChange, type EntryRecord, type Harness, type Submission, type TaskId } from "@earendil-works/pi-durable";
+import { AssistantEntry, type Conversation, type ConversationId, type Cursor, type AgentChange, type EntryId, type EntryRecord, type Harness, type Submission, type TaskId } from "@earendil-works/pi-durable";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import {
     Approval,
@@ -66,7 +72,6 @@ interface ProtocolRequest {
     args: Record<string, unknown>;
     token?: string;
 }
-
 export interface DurableServer {
     /** Handle one protocol line; resolves once the response is written. */
     handle(request: string, write: (line: string) => void): Promise<void>;
@@ -84,8 +89,31 @@ export async function createDurableServer(harness: Harness, options: DurableServ
     const root = await harness.root(context, {
         agent: provider === undefined ? undefined : { model: { provider, modelId: modelId! } },
     });
-    // Submissions this server admitted, by requestId: the `result` op needs their handles.
-    const submissions = new Map<string, Submission>();
+    // Handles this server has handed out, by conversation id: submit/result/fork
+    // talk to conversations through them; the root conversation stays cached first.
+    const conversations = new Map<number, Conversation>();
+    conversations.set(root.id, root);
+    // Submissions this server admitted, by requestId: the `result` op needs their handles
+    // (and the conversation each was admitted on, to commit the answer where it belongs).
+    const submissions = new Map<string, { submission: Submission; conversation: Conversation }>();
+
+    /** The conversation an op's args name: the root by default, a known id, or an error. */
+    async function resolveConversation(args: Record<string, unknown>): Promise<Conversation> {
+        if (args.conversationId === undefined) return root;
+        const id = expectId<ConversationId>(args.conversationId, "conversationId");
+        const conversation = conversations.get(id) ?? (await harness.conversation(id, context));
+        if (conversation === undefined) throw new Error(`unknown conversationId ${id} (list ids with the conversations op)`);
+        conversations.set(id, conversation);
+        return conversation;
+    }
+
+    /** The newest entry of a conversation, as the default fork point. */
+    async function latestEntry(conversation: Conversation): Promise<EntryId> {
+        const page = await conversation.entries({}, 1, undefined, context); // newest first
+        const entry = page.items[0];
+        if (entry === undefined) throw new Error("cannot fork a conversation with no entries");
+        return entry.id;
+    }
 
     // Ops return values the server JSON-encodes on the way out; an op throws
     // and its message becomes the error response. Each op may also receive a
@@ -96,13 +124,14 @@ export async function createDurableServer(harness: Harness, options: DurableServ
             const requestId = expectString(args.requestId, "requestId");
             const content = expectString(args.content, "content");
             const wait = args.wait !== false; // default: the server waits, so plain clients get answers
-            const submission = await root.submit({ type: "input", content, requestId }, context);
-            submissions.set(requestId, submission);
-            if (!wait) return { submissionId: submission.id, status: (await submission.status(context)).status };
+            const conversation = await resolveConversation(args);
+            const submission = await conversation.submit({ type: "input", content, requestId }, context);
+            submissions.set(requestId, { submission, conversation });
+            if (!wait) return { conversationId: conversation.id, submissionId: submission.id, status: (await submission.status(context)).status };
             // Progress streaming (best effort): watch the conversation while the
             // run works and forward each entry it commits as an update notification.
             // Progress commits are deferred, but watches see them at once.
-            const watch = await root.watch(context);
+            const watch = await conversation.watch(context);
             const seen = new Set(watch.value.entries.map((entry) => entry.id));
             watch.start(async (call) => {
                 if (call.kind !== "value") return;
@@ -123,10 +152,11 @@ export async function createDurableServer(harness: Harness, options: DurableServ
                 await watch.stop(); // before the answer entry is committed below, so no duplicate update
             }
             if (settled.status === "done" && settled.type === "input") {
-                const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
-                return { submissionId: submission.id, status: "done", answer: entryText(answer) };
+                const answer = await conversation.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
+                return { conversationId: conversation.id, submissionId: submission.id, status: "done", answer: entryText(answer) };
             }
             return {
+                conversationId: conversation.id,
                 submissionId: submission.id,
                 status: settled.status === "unanswered" ? settled.reason : String(settled.status),
                 answer: "",
@@ -135,16 +165,48 @@ export async function createDurableServer(harness: Harness, options: DurableServ
         result: async (args) => {
             // A submitted requestId's outcome, without waiting for it: `status` while open,
             // the settled record (with the answer's text) once done.
-            const submission = submissions.get(expectString(args.requestId, "requestId"));
-            if (submission === undefined) throw new Error(`unknown requestId (submit it first, or resubmit with the same id)`);
+            const admitted = submissions.get(expectString(args.requestId, "requestId"));
+            if (admitted === undefined) throw new Error(`unknown requestId (submit it first, or resubmit with the same id)`);
+            const { submission, conversation } = admitted;
             const record = await submission.status(context);
             if (record.status === "queued" || record.status === "placed") return { status: record.status };
             const settled = await submission.wait(context);
             if (settled.status === "done" && settled.type === "input") {
-                const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
+                const answer = await conversation.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
                 return { status: "done", answer: entryText(answer) };
             }
             return { status: "unanswered", reason: settled.reason };
+        },
+        conversations: async (args) => {
+            // Every conversation in the storage — the durable agent's threads, root first
+            // is not guaranteed: this is an id scan. Round-trip `cursor` for more pages.
+            const order = args.order === "ascending" ? "ascending" : "descending"; // default: newest first
+            const limit = expectOptionalId(args.limit, "limit", 1, 200) ?? 100;
+            // A read-only commit: conversation scans live on the storage/Semantics side, reached through `tx`.
+            const page = await harness.commit((tx) => tx.scanConversations({ order }, limit, expectCursor(args.cursor)), context);
+            return {
+                conversations: page.items.map((record) => ({
+                    id: record.id,
+                    root: record.id === root.id,
+                    parent: record.parent,
+                    owner: record.owner,
+                })),
+                cursor: page.next ?? null,
+            };
+        },
+        fork: async (args) => {
+            // A new conversation that inherits the source's history (through the newest
+            // entry, or the entry `at`) and its model: a separate thread to submit to,
+            // leaving the source untouched.
+            const source = await resolveConversation(args);
+            const at = args.at === undefined ? await latestEntry(source) : expectId<EntryId>(args.at, "at");
+            const { model } = await source.agent(context);
+            const fork = await source.fork(
+                at,
+                { ownership: { kind: "ownerless" }, agent: model === undefined ? undefined : { model } },
+                context,
+            );
+            return { conversationId: fork.id, forkedFrom: source.id, at };
         },
         approval_requests: async () => {
             const watch = await harness.watchTaskGraph(context);
@@ -261,6 +323,31 @@ function expectTaskId(value: unknown, field: string): TaskId {
     return value as TaskId;
 }
 
+/** A branded integer id (conversation, entry) from protocol args. */
+function expectId<T extends number>(value: unknown, field: string): T {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+        throw new Error(`"${field}" must be a positive integer id`);
+    }
+    return value as T;
+}
+
+/** An optional positive integer with bounds; undefined when absent. */
+function expectOptionalId(value: unknown, field: string, min: number, max: number): number | undefined {
+    if (value === undefined) return undefined;
+    const id = expectId(value, field);
+    if (id < min || id > max) throw new Error(`"${field}" must be between ${min} and ${max}`);
+    return id;
+}
+
+/** An opaque conversation-scan cursor (a JSON object from a prior page). */
+function expectCursor(value: unknown): Cursor | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== "object" || Array.isArray(value)) {
+        throw new Error('"cursor" must be the object a prior conversations page returned');
+    }
+    return value as Cursor;
+}
+
 /** `"provider/modelId"` into its parts; the id may itself contain slashes. */
 function parseModel(model: string | undefined): [string | undefined, string | undefined] {
     if (model === undefined) return [undefined, undefined];
@@ -333,10 +420,13 @@ async function main(): Promise<void> {
     if (fauxHandle !== undefined) {
         fauxHandle.setResponses([
             // Test/demo script: ask for bash (parks on the approval gate), then wrap up;
-            // a third, plain answer for a no-tool-call submission.
+            // then plain answers for the multi-conversation ops (separate threads).
             fauxAssistantMessage([fauxToolCall("bash", { command: "date" })], { stopReason: "toolUse" }),
             fauxAssistantMessage("The durable agent finished the bash call."),
             fauxAssistantMessage("A directly answered question."),
+            fauxAssistantMessage("Answered in the first forked thread."),
+            fauxAssistantMessage("Answered in the second forked thread."),
+            fauxAssistantMessage("Answered back on the root thread."),
         ]);
     }
 

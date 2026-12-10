@@ -5,6 +5,17 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.5] - 2026-12-10
+
+- Multi-conversation ops: the durable agent is no longer one reserved
+  root thread. `conversations` lists every thread in the storage
+  (newest first, root flagged, backend cursors for paging), `fork`
+  creates a new conversation inheriting a source's history and model,
+  and `submit` takes a `conversationId` to run a task on that thread —
+  fork one per project and each keeps its own persistent context while
+  sharing storage, approvals, and usage. Forks inherit the source's
+  current model; `configure` remains root-scoped.
+
 ## [1.0.4] - 2026-12-10
 
 - The NDJSON protocol client now lives in the package
