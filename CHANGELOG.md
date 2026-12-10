@@ -5,6 +5,15 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.2] - 2026-12-10
+
+- The permission gate joins extensions/ as the first permanent custom
+  extension: interactive confirmation for destructive bash, protected
+  writes, and tools declaring destructiveHint — and for durable_decide
+  allows, pairing with the server-side approval gate. /gate toggles
+  on | off | closed; PI_GATE sets the mode for headless sessions
+  (fail-open by default, PI_GATE=closed to refuse what it cannot ask).
+
 ## [1.0.1] - 2026-12-10
 
 - Sources directory: the repository now carries `sources/` (gitignored) for

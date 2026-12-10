@@ -1,6 +1,6 @@
 {
     "name": "pi-durable-bridge",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "Durable agent harness base and the pi bridge: one durable router tool (submit, result, approvals, decide, status, usage) served by a server process that owns the storage.",
     "keywords": ["pi-package"],
     "private": true,
@@ -23,7 +23,7 @@
         "bridge:install": "node --experimental-strip-types scripts/install-pi-bridge.ts",
         "bridge:uninstall": "node --experimental-strip-types scripts/install-pi-bridge.ts --uninstall",
         "lint": "eslint .",
-        "test": "node --experimental-strip-types --test \"packages/*/test/*.test.ts\"",
+        "test": "node --experimental-strip-types --test \"packages/*/test/*.test.ts\" \"test/*.test.ts\"",
         "smoke": "node --experimental-strip-types apps/example-chat/src/smoke.ts",
         "chat": "node --experimental-strip-types apps/example-chat/src/main.ts",
         "demo:crash": "node --experimental-strip-types apps/example-chat/src/crash-demo.ts crash",
