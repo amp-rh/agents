@@ -16,8 +16,9 @@ Durable agent infrastructure monorepo: a shared, portable harness base
 | `container/` | The containerized acceptance test (`Dockerfile`, `test-pi-bridge.sh`) and its runtime-free rehearsal (`rehearsal.sh`). |
 | `container/` | The containerized acceptance test (`Dockerfile`, `test-pi-bridge.sh`) and its runtime-free rehearsal (`rehearsal.sh`). |
 | `sources/` | Gitignored. Bare remotes for exercising pi's git-source package pipeline locally (`git daemon --base-path=sources --export-all`). |
-| `scripts/` | `install-pi-bridge.ts`, run as `npm run bridge:install` / `bridge:uninstall`. |
-| `docs/adr/` | Architecture decision records. Read 0001 before changing the platform's shape. |
+| `scripts/` | `install-pi-bridge.ts` (`npm run bridge:install` / `bridge:uninstall`), `backup-storage.ts` (`npm run backup` — safe against a live server). |
+| `docs/adr/` | Architecture decision records. Read 0001 before changing the platform's shape, and 0004 before touching the gate's headless defaults. |
+| `docs/security.md` | Threat model: assets, trust boundaries, what the token does and does not buy. |
 | `data/` | SQLite storages created by demos. Never committed; never open one from two processes. |
 
 ## Conventions

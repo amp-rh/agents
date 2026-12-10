@@ -108,6 +108,9 @@ decisions are recorded in [`docs/adr/`](docs/adr/):
 - [ADR-0001: Single-entrypoint harness base](docs/adr/0001-single-entrypoint-harness-base.md)
 - [ADR-0002: AgentReady alignment](docs/adr/0002-agentready-alignment.md)
 - [ADR-0003: Portable, model-agnostic bridge](docs/adr/0003-portable-model-agnostic-bridge.md)
+- [ADR-0004: Fail-open headless permission gate](docs/adr/0004-headless-gate-posture.md)
+
+Security posture and threat model: [docs/security.md](docs/security.md).
 
 Conventional commits (`feat:`, `fix:`, `docs:`, ...). To add a project, create
 `apps/<name>/`; to add shared tooling, a package under `packages/` with an ADR.

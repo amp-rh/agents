@@ -5,6 +5,20 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.7] - 2026-12-10
+
+- `npm run backup` (scripts/backup-storage.ts): safe storage backups.
+  The source is opened read-only (a viewer) and VACUUM INTO copies one
+  committed snapshot - safe while the durable server has the storage
+  open - and the copy is verified with PRAGMA quick_check. Timestamped
+  destinations, never overwritten; `--keep N` prunes older backups.
+- docs/security.md: the threat model - assets, trust boundaries, what
+  the per-spawn token does and does not buy, the hardening checklist.
+- ADR 0004: the fail-open headless permission-gate posture - why the
+  default is usability, when to set PI_GATE=closed, and where the real
+  durable safety for unattended work lives (parked approvals outlive
+  the session).
+
 ## [1.0.6] - 2026-12-10
 
 - Reports op: fault reports a harness emits - faulted tasks, extension and
