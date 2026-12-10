@@ -11,6 +11,7 @@ Durable agent infrastructure monorepo: a shared, portable harness base
 | `apps/example-chat/` | Demo app: chat, crash/resume, approvals gate end to end (scripted faux model, no API key). |
 | `apps/pi-durable-bridge/` | The pi extension: one visible `durable` router tool over codemode sub-tools (`submit`, `result`, `approvals`, `decide`, `status`, `usage`), spawning the server as a child that owns the storage. |
 | `container/` | The containerized acceptance test (`Dockerfile`, `test-pi-bridge.sh`) and its runtime-free rehearsal (`rehearsal.sh`). |
+| `sources/` | Gitignored. Bare remotes for exercising pi's git-source package pipeline locally (`git daemon --base-path=sources --export-all`). |
 | `scripts/` | `install-pi-bridge.ts`, run as `npm run bridge:install` / `bridge:uninstall`. |
 | `docs/adr/` | Architecture decision records. Read 0001 before changing the platform's shape. |
 | `data/` | SQLite storages created by demos. Never committed; never open one from two processes. |
@@ -68,6 +69,26 @@ The pi bridge (durable tooling served in every pi session by default):
 # Add a new operation: extend the ops table in packages/agent-platform/src/server.ts
 # and register a matching codemode sub-tool in apps/pi-durable-bridge/extension.ts.
 ```
+
+The pi bridge is distributed as a pi package (the root `package.json` is the
+manifest). Two install modes — pick exactly one per machine, they must not
+both be active:
+
+- **Package mode (GitHub):** `pi install git:github.com/<you>/<repo>`, update
+  after pushes with `pi update --extensions`. pi clones, installs production
+  deps, reconciles on update, and shows CHANGELOG.md entries when the version
+  in package.json goes up. A tag or commit ref (`@v1`, `@<sha>`) pins.
+  Local equivalent understood by the same pipeline:
+  `pi install git:git://localhost/agents/pi-durable-bridge.git` against
+  `sources/agents/pi-durable-bridge.git` (served by `git daemon
+  --base-path=sources --export-all`).
+- **Dev mode (this checkout):** `npm run bridge:install` symlinks the
+  extension; every local edit is live (reload with `/reload`). `npm run
+  bridge:uninstall` before switching to package mode.
+
+The durable conversation pins its model when first created; changing
+DURABLE_BRIDGE_MODEL on a later start does not re-model an existing
+conversation (that is pi-durable's per-conversation agent, not a bug).
 
 The containerized acceptance test (a fresh, npm-installed pi agent installs
 the bridge and uses the tools; `FAUX=1` needs no model credentials):

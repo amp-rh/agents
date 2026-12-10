@@ -85,6 +85,17 @@ npm run smoke     # persistence smoke test: open, close, reopen, same conversati
 
 ## Development
 
+Installing the bridge on a machine (the repo is a [Pi package](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md)):
+
+```bash
+pi install git:github.com/<you>/<repo>   # from GitHub
+pi update --extensions                  # after you push: reconciles + reinstalls
+```
+
+Or, from a checkout: `npm ci && npm run bridge:install` (symlink; live edits).
+Pi shows `CHANGELOG.md` entries after an update when `package.json`'s version
+increases.
+
 Layout and durable-system rules are in [`AGENTS.md`](AGENTS.md). Design
 decisions are recorded in [`docs/adr/`](docs/adr/):
 
