@@ -7,6 +7,9 @@
         "apps/*"
     ],
     "scripts": {
+        "verify": "npm run lint && npm run typecheck && npm test",
+        "lint": "eslint .",
+        "test": "node --experimental-strip-types --test \"packages/*/test/*.test.ts\"",
         "smoke": "node --experimental-strip-types apps/example-chat/src/smoke.ts",
         "chat": "node --experimental-strip-types apps/example-chat/src/main.ts",
         "demo:crash": "node --experimental-strip-types apps/example-chat/src/crash-demo.ts crash",
@@ -15,5 +18,13 @@
         "demo:deny": "node --experimental-strip-types apps/example-chat/src/approvals.ts deny",
         "demo:approvals": "node --experimental-strip-types apps/example-chat/src/approvals.ts",
         "typecheck": "tsc --noEmit -p packages/agent-platform/tsconfig.json && tsc --noEmit -p apps/example-chat/tsconfig.json"
+    },
+    "engines": {
+        "node": ">=22.6"
+    },
+    "devDependencies": {
+        "@eslint/js": "^10.0.1",
+        "eslint": "^10.16.0",
+        "typescript-eslint": "^8.75.0"
     }
 }
