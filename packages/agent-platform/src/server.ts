@@ -10,11 +10,13 @@
  *   node --experimental-strip-types src/server.ts --help
  *
  * Protocol (one JSON object per line):
- *   request:  { "id": <n>, "op": "<name>", "args": { ... } }
+ *   request:  { "id": <n>, "op": "<name>", "args": { ... }, "token": "<secret>"? }
  *   response: { "id": <n>, "ok": true, "result": <json> }
  *             | { "id": <n>, "ok": false, "error": "<message>" }
  *
  * Requests are handled concurrently; responses carry the request's id.
+ * When the server is started with --token, every request must carry that
+ * exact token or it is rejected before the op runs.
  *
  * Ops (the table below is the extension point for new operations):
  *   info              server and op list
@@ -26,6 +28,8 @@
  *   decide            { taskId, key, allow, note? } → deliver a decision
  *   status            { } → scheduler state, live tasks, open submissions
  *   usage             { } → session token and cost totals
+ *   configure         { model } → reconfigure the conversation's model: "provider/modelId",
+ *                     or null to clear (runs then fail no_model until a model is set)
  *
  * Model access is layered and model-agnostic: built-in pi-ai providers by id
  * (`--provider`), custom OpenAI-compatible endpoints from a JSON config
@@ -36,7 +40,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AssistantEntry, type Harness, type Submission, type TaskId } from "@earendil-works/pi-durable";
+import { AssistantEntry, type AgentChange, type Harness, type Submission, type TaskId } from "@earendil-works/pi-durable";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import {
     Approval,
@@ -54,6 +58,7 @@ interface ProtocolRequest {
     id: number | null;
     op: string;
     args: Record<string, unknown>;
+    token?: string;
 }
 
 export interface DurableServer {
@@ -64,6 +69,8 @@ export interface DurableServer {
 export interface DurableServerOptions {
     /** The model the root conversation runs with, `provider/modelId`. */
     readonly model?: string;
+    /** When set, requests without this exact token are rejected. */
+    readonly token?: string;
 }
 
 export async function createDurableServer(harness: Harness, options: DurableServerOptions = {}): Promise<DurableServer> {
@@ -77,7 +84,7 @@ export async function createDurableServer(harness: Harness, options: DurableServ
     // Ops return values the server JSON-encodes on the way out; an op throws
     // and its message becomes the error response.
     const ops: Record<string, (args: ProtocolRequest["args"]) => Promise<unknown>> = {
-        info: async () => ({ server: "durable-bridge", ops: Object.keys(ops) }),
+        info: async () => ({ server: "durable-bridge", auth: options.token !== undefined, ops: Object.keys(ops) }),
         submit: async (args) => {
             const requestId = expectString(args.requestId, "requestId");
             const content = expectString(args.content, "content");
@@ -148,6 +155,19 @@ export async function createDurableServer(harness: Harness, options: DurableServ
             };
         },
         usage: async () => ({ result: await harness.usage(context) }),
+        configure: async (args) => {
+            if (args.model === undefined) throw new Error('"model" is required: "provider/modelId", or null to clear');
+            let change: AgentChange; // a given field replaces the stored one
+            if (args.model === null) change = { model: null };
+            else if (typeof args.model === "string") {
+                const [provider, modelId] = parseModel(args.model);
+                change = { model: { provider: provider!, modelId: modelId! } };
+            } else {
+                throw new Error('"model" must be "provider/modelId" or null');
+            }
+            await root.configure(change, context); // applies to every subsequent run
+            return { model: change.model === null ? null : args.model };
+        },
     };
 
     return {
@@ -160,6 +180,10 @@ export async function createDurableServer(harness: Harness, options: DurableServ
                 return;
             }
             const respond = (payload: object) => write(line({ id: parsed.id, ...payload }));
+            if (options.token !== undefined && parsed.token !== options.token) {
+                respond({ ok: false, error: "unauthorized: token missing or wrong" });
+                return;
+            }
             const op = ops[parsed.op];
             if (op === undefined) {
                 respond({ ok: false, error: `unknown op "${parsed.op}"; ops: ${Object.keys(ops).join(", ")}` });
@@ -222,10 +246,13 @@ Model access (combine freely; nothing is called until a run starts):
 
 Behavior:
   --no-approvals        Run without the approval gate.
+  --token <secret>      Require this exact token on every request (the field
+                        "token" alongside id/op/args); anything without it is
+                        rejected before the op runs. Leave off for dev use.
   --help                This message.
 
 Protocol: one JSON object per line in, one out:
-  request  {"id":1,"op":"submit","args":{...}}
+  request  {"id":1,"op":"submit","args":{...},"token":"..."}
   response {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}`;
 
 function flagValue(argv: string[], name: string): string | undefined {
@@ -242,6 +269,7 @@ async function main(): Promise<void> {
     const storage = flagValue(argv, "--storage") ?? defaultBridgeStorage();
     const faux = argv.includes("--faux");
     const noApprovals = argv.includes("--no-approvals");
+    const token = flagValue(argv, "--token");
     const model = flagValue(argv, "--model") ?? (faux ? "faux/faux-1" : undefined);
     if (model === undefined) {
         console.error("no model configured: pass --model provider/modelId (see --help)");
@@ -272,7 +300,7 @@ async function main(): Promise<void> {
         attribution: { name: "durable-bridge", url: "https://example.com" },
     });
 
-    const server = await createDurableServer(harness, { model });
+    const server = await createDurableServer(harness, { model, token });
     const write = (out: string) => process.stdout.write(`${out}\n`);
 
     let buffer = "";

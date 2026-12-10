@@ -5,6 +5,16 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.3] - 2026-12-10
+
+- The bridge server gains a `configure` op: change the durable agent's
+  model on a live storage instead of hitting the pinned-at-creation
+  foot-gun (null clears; runs then answer no_model until set).
+- The server can now require a per-spawn token (`--token`): started
+  with one, every request must carry it or it is rejected before the
+  op runs. The pi extension generates a random token per process and
+  includes it on every request.
+
 ## [1.0.2] - 2026-12-10
 
 - The permission gate joins extensions/ as the first permanent custom

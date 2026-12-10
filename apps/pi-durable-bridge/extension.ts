@@ -23,6 +23,7 @@
  * each sub-tool's arguments as if the model had issued them.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -31,6 +32,9 @@ import { Type } from "typebox";
 const SERVER = process.env.DURABLE_BRIDGE_SERVER ?? resolve(import.meta.dirname, "../../packages/agent-platform/src/server.ts");
 const STORAGE = process.env.DURABLE_BRIDGE_STORAGE ?? join(homedir(), ".pi/agent/data/durable-bridge.sqlite");
 const MODEL = process.env.DURABLE_BRIDGE_MODEL;
+// One secret per pi process: each server this extension spawns is told it,
+// and only requests carrying it are honored (server-side: --token).
+const TOKEN = randomBytes(24).toString("hex");
 
 interface Response {
     id: number;
@@ -53,7 +57,7 @@ class DurableClient {
             );
         }
         mkdirSync(dirname(STORAGE), { recursive: true });
-        const args = [SERVER, "--storage", STORAGE];
+        const args = [SERVER, "--storage", STORAGE, "--token", TOKEN];
         if (MODEL) args.push("--model", MODEL);
         if (process.env.DURABLE_BRIDGE_ARGS) args.push(...process.env.DURABLE_BRIDGE_ARGS.split(" ").filter((arg) => arg !== ""));
         const child = spawn(process.execPath, ["--experimental-strip-types", ...args], { stdio: ["pipe", "pipe", "inherit"] });
@@ -101,7 +105,7 @@ class DurableClient {
                     reject(error);
                 },
             });
-            child.stdin!.write(`${JSON.stringify({ id, op, args })}\n`);
+            child.stdin!.write(`${JSON.stringify({ id, op, args, token: TOKEN })}\n`);
         });
     }
 
@@ -225,14 +229,30 @@ export default function (pi: ExtensionAPI) {
         },
     });
 
+    pi.registerTool({
+        name: "durable_configure",
+        description:
+            "Reconfigure the durable agent's model: use this when the configured model is wrong or unavailable (runs answer no_model). model: \"provider/modelId\" to set, or null to clear.",
+        parameters: Type.Object({
+            model: Type.Union([Type.String(), Type.Null()], {
+                description: 'The new model, e.g. "openai/gpt-5.2"; or null to clear.',
+            }),
+        }),
+        exposure: "codemode",
+        async execute(_toolCallId, params) {
+            const result = await client.request("configure", { model: params.model }, SHORT);
+            return { content: [{ type: "text", text: pretty(result) }] };
+        },
+    });
+
     // ---- The router: the only tool declared to the model ----
 
-    const OPERATIONS = ["submit", "result", "approvals", "decide", "status", "usage"] as const;
+    const OPERATIONS = ["submit", "result", "approvals", "decide", "status", "usage", "configure"] as const;
 
     pi.registerTool({
         name: "durable",
         description:
-            "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately (args: request_id, message, wait?); result - fetch a submitted task's outcome or answer (args: request_id); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args).",
+            "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately (args: request_id, message, wait?); result - fetch a submitted task's outcome or answer (args: request_id); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args); configure - change the durable agent's model when it is wrong or unavailable (args: model, \"provider/modelId\" or null; consider telling the user before using this).",
         parameters: Type.Object({
             operation: Type.Union(OPERATIONS.map((operation) => Type.Literal(operation))),
             args: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "The operation's arguments, as above." })),

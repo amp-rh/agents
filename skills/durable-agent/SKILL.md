@@ -20,6 +20,9 @@ arguments in `args`:
   before allowing anything destructive; pass their words in `note` when
   refusing.
 - **status** / **usage** — live runs, open submissions, token and cost totals.
+- **configure** — `{ model }`: change the durable agent's model (e.g. when
+  runs answer `no_model` because the configured one is wrong or gone);
+  `model: null` clears.
 
 Workflow: submit → approvals (if the user hasn't already decided) → decide →
 result. The durable conversation keeps its memory and pins its model from

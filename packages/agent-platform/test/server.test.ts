@@ -17,10 +17,15 @@ interface Response {
     error?: string;
 }
 
-function startServer(): { child: ChildProcess; request: (op: string, args?: object, timeoutMs?: number) => Promise<Response> } {
-    const child = spawn(process.execPath, ["--experimental-strip-types", serverScript, "--storage", storage, "--faux"], {
-        stdio: ["pipe", "pipe", "inherit"], // server logs (if any) go to our stderr, protocol to stdout
-    });
+function startServer(
+    storagePath: string,
+    extraArgs: string[] = [],
+): { child: ChildProcess; request: (op: string, args?: object, timeoutMs?: number, token?: string) => Promise<Response> } {
+    const child = spawn(
+        process.execPath,
+        ["--experimental-strip-types", serverScript, "--storage", storagePath, "--faux", ...extraArgs],
+        { stdio: ["pipe", "pipe", "inherit"] }, // server logs (if any) go to our stderr, protocol to stdout
+    );
     const pending = new Map<number, { resolve: (response: Response) => void; reject: (error: Error) => void }>();
     let buffer = "";
     let nextId = 0;
@@ -49,7 +54,7 @@ function startServer(): { child: ChildProcess; request: (op: string, args?: obje
             }
         }
     });
-    const request = (op: string, args: object = {}, timeoutMs = 10_000) =>
+    const request = (op: string, args: object = {}, timeoutMs = 10_000, token?: string) =>
         new Promise<Response>((resolve, reject) => {
             if (dead !== undefined) {
                 reject(dead);
@@ -67,15 +72,25 @@ function startServer(): { child: ChildProcess; request: (op: string, args?: obje
                 },
                 reject,
             });
-            child.stdin!.write(`${JSON.stringify({ id, op, args })}\n`);
+            const request = token === undefined ? { id, op, args } : { id, op, args, token };
+            child.stdin!.write(`${JSON.stringify(request)}\n`);
         });
     return { child, request };
 }
 
 let server: ReturnType<typeof startServer>;
 
+/** Every spawned server; hung up in after() and expected to exit 0. */
+const servers: ReturnType<typeof startServer>[] = [];
+
+function boot(storagePath: string, extraArgs: string[] = []): ReturnType<typeof startServer> {
+    const instance = startServer(storagePath, extraArgs);
+    servers.push(instance);
+    return instance;
+}
+
 before(async () => {
-    server = startServer();
+    server = boot(storage);
     // Wait for readiness: the info op answers once the storage is open.
     for (let attempt = 0; ; attempt++) {
         try {
@@ -91,17 +106,25 @@ before(async () => {
 
 after(async () => {
     // Closing stdin is how a client ends a session: the server closes its
-    // harness and exits 0 without being killed.
-    server.child.stdin!.end();
-    const exited = new Promise<number>((resolve) => {
-        if (server.child.exitCode !== null) resolve(server.child.exitCode);
-        else server.child.on("exit", (code) => resolve(code ?? -1));
-    });
-    const code = await Promise.race([exited, delay(10_000).then(() => {
-        server.child.kill();
-        return -1;
-    })]);
-    assert.equal(code, 0, "the server must exit cleanly when its client hangs up");
+    // harness and exits 0 without being killed. Every booted server is hung
+    // up together; all must exit cleanly.
+    for (const instance of servers) instance.child.stdin!.end();
+    await Promise.all(
+        servers.map(async (instance) => {
+            const exited = new Promise<number>((resolve) => {
+                if (instance.child.exitCode !== null) resolve(instance.child.exitCode);
+                else instance.child.on("exit", (code) => resolve(code ?? -1));
+            });
+            const code = await Promise.race([
+                exited,
+                delay(10_000).then(() => {
+                    instance.child.kill();
+                    return -1;
+                }),
+            ]);
+            assert.equal(code, 0, "the server must exit cleanly when its client hangs up");
+        }),
+    );
     rmSync(dir, { recursive: true, force: true });
 });
 
@@ -110,7 +133,7 @@ describe("durable server protocol", () => {
         const info = await server.request("info");
         assert.ok(info.ok);
         const result = info.result as { ops: string[] };
-        for (const op of ["info", "submit", "result", "approval_requests", "decide", "status", "usage"]) {
+        for (const op of ["info", "submit", "result", "approval_requests", "decide", "status", "usage", "configure"]) {
             assert.ok(result.ops.includes(op), `op table missing ${op}`);
         }
     });
@@ -190,5 +213,99 @@ describe("durable server protocol", () => {
         assert.ok(Array.isArray(result.tasks));
         const usage = await server.request("usage");
         assert.ok(usage.ok);
+    });
+
+    it("reports whether auth is required", async () => {
+        const info = await server.request("info");
+        assert.equal((info.result as { auth: boolean }).auth, false); // no --token on this server
+    });
+});
+
+describe("durable server token auth", () => {
+    const secret = `test-secret-${Math.random().toString(36).slice(2)}`;
+    let authed: ReturnType<typeof startServer>;
+
+    before(async () => {
+        authed = boot(join(dir, "authed.sqlite"), ["--token", secret]);
+        for (let attempt = 0; ; attempt++) {
+            try {
+                await authed.request("info", {}, 5_000, secret);
+                return;
+            } catch (error) {
+                if (attempt >= 40) throw error;
+                await delay(500);
+            }
+        }
+    });
+
+    it("rejects requests without a token or with a wrong one, before the op runs", async () => {
+        const missing = await authed.request("info", {}, 5_000);
+        assert.equal(missing.ok, false);
+        assert.match(missing.error!, /unauthorized/);
+        const wrong = await authed.request("info", {}, 5_000, `not-${secret}`);
+        assert.equal(wrong.ok, false);
+        assert.match(wrong.error!, /unauthorized/);
+        // Rejected on every op, including the one that would deliver approval decisions.
+        const decide = await authed.request("decide", { taskId: 1, key: "k", allow: true }, 5_000);
+        assert.match(decide.error!, /unauthorized/);
+    });
+
+    it("serves the right token", async () => {
+        const info = await authed.request("info", {}, 5_000, secret);
+        assert.ok(info.ok);
+        assert.equal((info.result as { auth: boolean }).auth, true);
+    });
+});
+
+describe("durable server configure op", () => {
+    let own: ReturnType<typeof startServer>;
+
+    before(async () => {
+        own = boot(join(dir, "configure.sqlite"));
+        for (let attempt = 0; ; attempt++) {
+            try {
+                const info = await own.request("info", {}, 5_000);
+                assert.ok(info.ok);
+                return;
+            } catch (error) {
+                if (attempt >= 40) throw error;
+                await delay(500);
+            }
+        }
+    });
+
+    it("applies and echoes a model string", async () => {
+        const set = await own.request("configure", { model: "faux/faux-1" });
+        assert.ok(set.ok, `configure failed: ${set.error}`);
+        assert.equal((set.result as { model: string }).model, "faux/faux-1");
+    });
+
+    it("validates the model argument", async () => {
+        for (const bad of [{}, { model: "no-slash" }, { model: "" }, { model: 7 }]) {
+            const response = await own.request("configure", bad);
+            assert.equal(response.ok, false, `configure accepted ${JSON.stringify(bad)}`);
+        }
+    });
+
+    it("clearing the model makes runs fail no_model, and setting one restores them", async () => {
+        const cleared = await own.request("configure", { model: null });
+        assert.ok(cleared.ok);
+        assert.equal((cleared.result as { model: string | null }).model, null);
+
+        const submitted = await own.request("submit", { requestId: "configure-test:1", content: "say hi", wait: false });
+        assert.ok(submitted.ok);
+        let settled: { status: string; reason?: string } | undefined;
+        for (let attempt = 0; attempt < 100 && settled === undefined; attempt++) {
+            const response = await own.request("result", { requestId: "configure-test:1" });
+            const result = response.result as { status: string; reason?: string };
+            if (result.status === "unanswered") settled = result;
+            else await delay(100);
+        }
+        assert.ok(settled !== undefined, "the run without a model never settled");
+        assert.equal(settled!.reason, "no_model");
+
+        const restored = await own.request("configure", { model: "faux/faux-1" });
+        assert.ok(restored.ok);
+        assert.equal((restored.result as { model: string }).model, "faux/faux-1");
     });
 });
