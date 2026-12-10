@@ -69,7 +69,9 @@ The pi bridge (durable tooling served in every pi session by default):
 # A model is required: DURABLE_BRIDGE_MODEL="provider/model-id" plus a
 # DURABLE_BRIDGE_ARGS="--provider openai" (built-ins read OPENAI_API_KEY etc.)
 # or "--models-config /path/models.json" for custom OpenAI-compatible
-# endpoints (format: packages/agent-platform/src/models.ts).
+# endpoints (format: packages/agent-platform/src/models.ts). Keep endpoint
+# config + its API key stable at ~/.config/durable-bridge/{models.json,api.key}
+# and export the vars from the shell profile, so every session has a model.
 # Add a new operation: extend the ops table in packages/agent-platform/src/server.ts
 # and register a matching codemode sub-tool in apps/pi-durable-bridge/extension.ts.
 ```
@@ -95,9 +97,10 @@ both be active:
   extension; every local edit is live (reload with `/reload`). `npm run
   bridge:uninstall` before switching to package mode.
 
-The durable conversation pins its model when first created; changing
+The durable conversation pins its model when first created. A changed
 DURABLE_BRIDGE_MODEL on a later start does not re-model an existing
-conversation (that is pi-durable's per-conversation agent, not a bug).
+conversation — that is pi-durable's per-conversation agent, not a bug; use
+the durable tool's `configure` operation to change it on a live storage.
 
 The containerized acceptance test (a fresh, npm-installed pi agent installs
 the bridge and uses the tools; `FAUX=1` needs no model credentials):
