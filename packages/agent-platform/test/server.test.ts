@@ -294,6 +294,43 @@ describe("durable server multi-conversation ops", () => {
         assert.notEqual(answerA, "undefined", "the earlier fork's answer disappeared");
     });
 
+    it("re-models one thread without disturbing the root", async () => {
+        const forked = await server.request("fork", {});
+        assert.ok(forked.ok, forked.error);
+        const forkC = forked.result as { conversationId: number };
+
+        // An unknown thread is rejected like everywhere else.
+        const unknown = await server.request("configure", { model: "faux/faux-1", conversationId: 999_999 });
+        assert.equal(unknown.ok, false);
+        assert.match(unknown.error!, /unknown conversationId 999999/);
+
+        // Clearing the fork's model strands only the fork.
+        const cleared = await server.request("configure", { model: null, conversationId: forkC.conversationId });
+        assert.ok(cleared.ok, cleared.error);
+        assert.equal((cleared.result as { conversationId: number }).conversationId, forkC.conversationId);
+        assert.equal((cleared.result as { model: string | null }).model, null);
+
+        await server.request("submit", { requestId: "mult:remodel-strand", content: "hi", conversationId: forkC.conversationId, wait: false });
+        let stranded: { status: string; reason?: string } | undefined;
+        for (let attempt = 0; attempt < 100 && stranded === undefined; attempt++) {
+            const result = (await server.request("result", { requestId: "mult:remodel-strand" })).result as { status: string; reason?: string };
+            if (result.status === "unanswered") stranded = result;
+            else await delay(100);
+        }
+        assert.ok(stranded !== undefined, "the modelless fork never settled");
+        assert.equal(stranded!.reason, "no_model");
+
+        // ...while the root, never re-modeled, keeps answering.
+        await server.request("submit", { requestId: "mult:remodel-root", content: "hi", wait: false });
+        await pollResult("mult:remodel-root", "Answered on the untouched root thread.");
+
+        // Restoring the fork's model brings the thread back to work.
+        const restored = await server.request("configure", { model: "faux/faux-1", conversationId: forkC.conversationId });
+        assert.ok(restored.ok, restored.error);
+        await server.request("submit", { requestId: "mult:remodel-back", content: "hi", conversationId: forkC.conversationId, wait: false });
+        await pollResult("mult:remodel-back", "Answered after re-modeling the fork.");
+    });
+
     it("paginates the conversation list through cursors", async () => {
         const seen: number[] = [];
         let cursor: object | null = null;

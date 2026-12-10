@@ -37,9 +37,11 @@ arguments in `args`:
   extension and host errors, newest first, empty when all is well. Check when a
   run settles `faulted` or the server misbehaves; `clear: true` empties the
   stored list after reading (the running total is kept).
-- **configure** — `{ model }`: change the durable agent's root model (e.g.
-  when runs answer `no_model` because the configured one is wrong or gone);
-  `model: null` clears. Forks keep the model they inherited.
+- **configure** — `{ model, conversation_id? }`: change a conversation's
+  model (e.g. when runs answer `no_model` because the configured one is
+  wrong or gone); `model: null` clears. The root by default;
+  `conversation_id` re-models that thread alone. Forks keep the model they
+  inherited at fork time either way.
 
 Workflow: submit → approvals (if the user hasn't already decided) → decide →
 result. The durable conversation keeps its memory and pins its model from

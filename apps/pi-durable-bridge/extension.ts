@@ -205,15 +205,18 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
         name: "durable_configure",
         description:
-            "Reconfigure the durable agent's model: use this when the configured model is wrong or unavailable (runs answer no_model). model: \"provider/modelId\" to set, or null to clear.",
+            "Reconfigure a durable conversation's model: use this when the configured model is wrong or unavailable (runs answer no_model). model: \"provider/modelId\" to set, or null to clear. Default: the root conversation (every subsequent run); conversation_id: re-model that thread alone. Per-conversation models are pinned at fork time, so this does not retroactively change existing forks.",
         parameters: Type.Object({
             model: Type.Union([Type.String(), Type.Null()], {
                 description: 'The new model, e.g. "openai/gpt-5.2"; or null to clear.',
             }),
+            conversation_id: Type.Optional(Type.Integer({ description: "Re-model this conversation instead of the root." })),
         }),
         exposure: "codemode",
         async execute(_toolCallId, params) {
-            const result = await client.request("configure", { model: params.model }, { timeoutMs: SHORT });
+            const args: Record<string, unknown> = { model: params.model };
+            if (params.conversation_id !== undefined) args.conversationId = params.conversation_id;
+            const result = await client.request("configure", args, { timeoutMs: SHORT });
             return { content: [{ type: "text", text: pretty(result) }] };
         },
     });
@@ -225,7 +228,7 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
         name: "durable",
         description:
-            "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately, or with wait: true streams progress and waits for the settled answer (args: request_id, message, conversation_id?, wait?; by default the task runs on the root conversation, a conversation_id picks a separate thread); result - fetch a submitted task's outcome or answer (args: request_id); conversations - list the durable agent's persistent threads, newest first, ids usable as submit's conversation_id (no args); fork - copy a conversation into a new separate thread with its history and model, for example one thread per project (args: conversation_id?, at?); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args); reports - fault reports the server has seen this run, empty when all is well (args: clear?); configure - change the durable agent's model when it is wrong or unavailable (args: model, \"provider/modelId\" or null; consider telling the user before using this).",
+            "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately, or with wait: true streams progress and waits for the settled answer (args: request_id, message, conversation_id?, wait?; by default the task runs on the root conversation, a conversation_id picks a separate thread); result - fetch a submitted task's outcome or answer (args: request_id); conversations - list the durable agent's persistent threads, newest first, ids usable as submit's conversation_id (no args); fork - copy a conversation into a new separate thread with its history and model, for example one thread per project (args: conversation_id?, at?); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args); reports - fault reports the server has seen this run, empty when all is well (args: clear?); configure - change a conversation's model when it is wrong or unavailable (args: model, \"provider/modelId\" or null, conversation_id? to re-model one thread instead of the root; consider telling the user before using this).",
         parameters: Type.Object({
             operation: Type.Union(OPERATIONS.map((operation) => Type.Literal(operation))),
             args: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "The operation's arguments, as above." })),

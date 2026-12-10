@@ -5,6 +5,13 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.8] - 2026-12-10
+
+- Per-thread configure: configure { model, conversationId? } re-models a
+  single conversation (a fork) instead of the root; existing forks keep
+  their fork-time model either way, since a conversation pins its model
+  at fork time. The response echoes which conversation was re-modeled.
+
 ## [1.0.7] - 2026-12-10
 
 - `npm run backup` (scripts/backup-storage.ts): safe storage backups.

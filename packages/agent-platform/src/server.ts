@@ -43,8 +43,10 @@
  *   reports           { clear? } → fault reports the server has seen this run (faulted tasks,
  *                     extension and host errors), newest first, with the error text; clear:true
  *                     empties the list (reports are in-memory only and reset on restart anyway)
- *   configure         { model } → reconfigure the root conversation's model: "provider/modelId",
- *                     or null to clear (runs then fail no_model until a model is set)
+ *   configure         { model, conversationId? } → reconfigure a conversation's model:
+ *                     "provider/modelId", or null to clear (runs then fail no_model until a model
+ *                     is set). Root by default (whole-harness reconfiguration); a conversationId
+ *                     re-models that thread alone, its forks unaffected
  *
  * Model access is layered and model-agnostic: built-in pi-ai providers by id
  * (`--provider`), custom OpenAI-compatible endpoints from a JSON config
@@ -328,8 +330,11 @@ export async function createDurableServer(harness: Harness, options: DurableServ
             } else {
                 throw new Error('"model" must be "provider/modelId" or null');
             }
-            await root.configure(change, context); // applies to every subsequent run
-            return { model: change.model === null ? null : args.model };
+            // Root by default — whole-harness reconfiguration; a conversationId
+            // re-models that thread alone (its forks inherit at fork time, as ever).
+            const conversation = await resolveConversation(args);
+            await conversation.configure(change, context); // applies to every subsequent run
+            return { model: change.model === null ? null : args.model, conversationId: conversation.id };
         },
     };
 
@@ -499,6 +504,8 @@ async function main(): Promise<void> {
             fauxAssistantMessage("Answered in the first forked thread."),
             fauxAssistantMessage("Answered in the second forked thread."),
             fauxAssistantMessage("Answered back on the root thread."),
+            fauxAssistantMessage("Answered on the untouched root thread."), // per-thread configure test
+            fauxAssistantMessage("Answered after re-modeling the fork."),
         ]);
     }
 
