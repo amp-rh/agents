@@ -86,6 +86,11 @@ The pi bridge is distributed as a pi package (the root `package.json` is the
 manifest). Two install modes — pick exactly one per machine, they must not
 both be active:
 
+The failure mode of breaking this rule is loud: with two sources
+installed, every tool name collides and both packages' extensions fail to
+load (remove the old source first: `pi remove <source>`), then install the
+new one.
+
 - **Package mode (GitHub):** `pi install git:github.com/amp-rh/agents.git`, update
   after pushes with `pi update --extensions`. pi clones, installs production
   deps, reconciles on update, and shows CHANGELOG.md entries when the version
