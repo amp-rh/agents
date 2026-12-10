@@ -64,6 +64,11 @@ builders and passed to `createAgentHarness({ extensions: [...] })`; see
   pending approvals from the task graph with `findApprovalRequests()`.
 - **Live settings** — getter-backed settings read from your source at each use, no reopen.
 - **Central reporting** — one `onReport` sink for faulted tasks, extension errors, and storage failures.
+- **Served to pi by default** — the global `durable` extension
+  (`apps/pi-durable-bridge/`, symlinked into `~/.pi/agent/extensions/`) exposes the harness as
+  one router tool over stdio JSON to a server process that owns the storage; see
+  [`packages/agent-platform/src/server.ts`](packages/agent-platform/src/server.ts) for the op
+  protocol (`submit` with `wait`, `result`, `approval_requests`, `decide`, `status`, `usage`).
 
 ## Requirements
 

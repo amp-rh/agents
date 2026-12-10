@@ -17,7 +17,10 @@
  *
  * Ops (the table below is the extension point for new operations):
  *   info              server and op list
- *   submit            { requestId, content } → run to settle; the answer's text
+ *   submit            { requestId, content, wait? } → admit input; wait: false (or unset client
+ *                     default) returns the submission status at once, true waits to settle
+ *   result            { requestId } → a submission's outcome without waiting, the answer's text
+ *                     once settled ("unknown requestId" until this server admitted it)
  *   approval_requests { } → tool calls parked on the approval gate
  *   decide            { taskId, key, allow, note? } → deliver a decision
  *   status            { } → scheduler state, live tasks, open submissions
@@ -31,7 +34,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
-import { AssistantEntry, type Harness, type TaskId } from "@earendil-works/pi-durable";
+import { AssistantEntry, type Harness, type Submission, type TaskId } from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { Approval, createAgentHarness, entryText, findApprovalRequests } from "./index.ts";
@@ -60,6 +63,8 @@ export async function createDurableServer(harness: Harness, options: DurableServ
     const root = await harness.root(context, {
         agent: provider === undefined ? undefined : { model: { provider, modelId: modelId! } },
     });
+    // Submissions this server admitted, by requestId: the `result` op needs their handles.
+    const submissions = new Map<string, Submission>();
 
     // Ops return values the server JSON-encodes on the way out; an op throws
     // and its message becomes the error response.
@@ -68,7 +73,10 @@ export async function createDurableServer(harness: Harness, options: DurableServ
         submit: async (args) => {
             const requestId = expectString(args.requestId, "requestId");
             const content = expectString(args.content, "content");
+            const wait = args.wait !== false; // default: the server waits, so plain clients get answers
             const submission = await root.submit({ type: "input", content, requestId }, context);
+            submissions.set(requestId, submission);
+            if (!wait) return { submissionId: submission.id, status: (await submission.status(context)).status };
             const settled = await submission.wait(context);
             if (settled.status === "done" && settled.type === "input") {
                 const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
@@ -79,6 +87,20 @@ export async function createDurableServer(harness: Harness, options: DurableServ
                 status: settled.status === "unanswered" ? settled.reason : String(settled.status),
                 answer: "",
             };
+        },
+        result: async (args) => {
+            // A submitted requestId's outcome, without waiting for it: `status` while open,
+            // the settled record (with the answer's text) once done.
+            const submission = submissions.get(expectString(args.requestId, "requestId"));
+            if (submission === undefined) throw new Error(`unknown requestId (submit it first, or resubmit with the same id)`);
+            const record = await submission.status(context);
+            if (record.status === "queued" || record.status === "placed") return { status: record.status };
+            const settled = await submission.wait(context);
+            if (settled.status === "done" && settled.type === "input") {
+                const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
+                return { status: "done", answer: entryText(answer) };
+            }
+            return { status: "unanswered", reason: settled.reason };
         },
         approval_requests: async () => {
             const watch = await harness.watchTaskGraph(context);
@@ -160,11 +182,13 @@ function expectTaskId(value: unknown, field: string): TaskId {
     return value as TaskId;
 }
 
-/** `"provider/modelId"` into its parts; undefined means let the host default decide. */
+/** `"provider/modelId"` into its parts; the id may itself contain slashes. */
 function parseModel(model: string | undefined): [string | undefined, string | undefined] {
     if (model === undefined) return [undefined, undefined];
-    const [provider, modelId] = model.split("/");
-    if (provider === undefined || modelId === undefined || provider === "" || modelId === "") {
+    const slash = model.indexOf("/");
+    const provider = model.slice(0, slash);
+    const modelId = model.slice(slash + 1);
+    if (slash <= 0 || modelId === "") {
         throw new Error(`--model must be "provider/modelId", got "${model}"`);
     }
     return [provider, modelId];
@@ -186,9 +210,11 @@ async function main(): Promise<void> {
         const built = createModels();
         built.setProvider(fauxHandle.provider);
         fauxHandle.setResponses([
-            // Test/demo script: ask for bash (parks on the approval gate), then wrap up.
+            // Test/demo script: ask for bash (parks on the approval gate), then wrap up;
+            // a third, plain answer for a no-tool-call submission.
             fauxAssistantMessage([fauxToolCall("bash", { command: "date" })], { stopReason: "toolUse" }),
             fauxAssistantMessage("The durable agent finished the bash call."),
+            fauxAssistantMessage("A directly answered question."),
         ]);
         models = built;
     }

@@ -103,7 +103,7 @@ describe("durable server protocol", () => {
         const info = await server.request("info");
         assert.ok(info.ok);
         const result = info.result as { ops: string[] };
-        for (const op of ["info", "submit", "approval_requests", "decide", "status", "usage"]) {
+        for (const op of ["info", "submit", "result", "approval_requests", "decide", "status", "usage"]) {
             assert.ok(result.ops.includes(op), `op table missing ${op}`);
         }
     });
@@ -117,44 +117,62 @@ describe("durable server protocol", () => {
         assert.match(badArgs.error!, /"requestId"/);
     });
 
-    it("runs a submit through the approval gate to its answer", async () => {
-        // The faux model asks for bash; the gate parks the call until a decision.
-        // The submit settles only once the decision is delivered, so both run concurrently.
-        const submitPromise = server.request("submit", { requestId: "server-test:1", content: "run date" }, 60_000);
-        const decidePromise = (async () => {
-            for (let attempt = 0; attempt < 100; attempt++) {
+    it("answers a parked, decided run through the async result op", async () => {
+        // Async submit: returns at once, the run parks on the approval gate.
+        const submitted = await server.request("submit", { requestId: "server-test:1", content: "run date", wait: false });
+        assert.ok(submitted.ok, `submit failed: ${submitted.error}`);
+        assert.notEqual((submitted.result as { status: string }).status, "done");
+
+        // Poll for the parked call, decide, then poll result until settled.
+        let decided = false;
+        let outcome: { status: string; answer?: string } | undefined;
+        for (let attempt = 0; attempt < 100 && outcome === undefined; attempt++) {
+            if (!decided) {
                 const response = await server.request("approval_requests");
                 const requests = (response.result as { requests: { taskId: number; key: string }[] }).requests;
                 if (requests.length > 0) {
-                    assert.equal(requests.length, 1);
-                    const request = requests[0];
-                    return server.request("decide", { taskId: request.taskId, key: request.key, allow: true });
+                    const decision = await server.request("decide", { taskId: requests[0].taskId, key: requests[0].key, allow: true });
+                    const signal = (decision.result as { result: string } | undefined)?.result;
+                    assert.ok(decision.ok && (signal === "delivered" || signal === "duplicate"));
+                    decided = true;
                 }
-                await delay(100);
             }
-            assert.fail("no approval request appeared");
-        })();
-
-        const [submit, decided] = await Promise.all([submitPromise, decidePromise]);
-        assert.ok(submit.ok, `submit failed: ${submit.error}`);
-        assert.equal((submit.result as { status: string }).status, "done");
-        assert.equal((submit.result as { answer: string }).answer, "The durable agent finished the bash call.");
-
-        assert.ok(decided.ok);
-        const signal = (decided.result as { result: string }).result;
-        assert.ok(signal === "delivered" || signal === "duplicate");
+            const response = await server.request("result", { requestId: "server-test:1" });
+            const result = response.result as { status: string; answer?: string };
+            if (result.status === "done") outcome = result;
+            else await delay(100);
+        }
+        assert.ok(outcome !== undefined, "the decided run never settled");
+        assert.equal(outcome.answer, "The durable agent finished the bash call.");
     });
 
     it("is idempotent for a settled requestId", async () => {
-        const first = await server.request("submit", { requestId: "server-test:1", content: "run date" });
-        const second = await server.request("submit", { requestId: "server-test:1", content: "run date" });
-        assert.ok(first.ok && second.ok);
-        assert.equal(
-            (first.result as { submissionId: number }).submissionId,
-            (second.result as { submissionId: number }).submissionId,
-            "the same requestId must find the same submission, never a second run",
-        );
-        assert.equal((second.result as { status: string }).status, "done");
+        const first = await server.request("result", { requestId: "server-test:1" });
+        assert.ok(first.ok);
+        assert.equal((first.result as { status: string }).status, "done");
+        const resubmitted = await server.request("submit", { requestId: "server-test:1", content: "run date" });
+        assert.ok(resubmitted.ok);
+        assert.equal((resubmitted.result as { status: string }).status, "done");
+        // The same submission: the idempotent resubmit found the settled one, started no run.
+        const again = await server.request("result", { requestId: "server-test:1" });
+        assert.equal((again.result as { answer: string }).answer, "The durable agent finished the bash call.");
+    });
+
+    it("rejects unknown requestIds for result and settles a plain answer", async () => {
+        const unknown = await server.request("result", { requestId: "never-submitted" });
+        assert.match(unknown.error!, /unknown requestId/);
+
+        const submitted = await server.request("submit", { requestId: "server-test:2", content: "say hi", wait: false });
+        assert.ok(submitted.ok);
+        let outcome: { status: string; answer?: string } | undefined;
+        for (let attempt = 0; attempt < 100 && outcome === undefined; attempt++) {
+            const response = await server.request("result", { requestId: "server-test:2" });
+            const result = response.result as { status: string; answer?: string };
+            if (result.status === "done") outcome = result;
+            else await delay(100);
+        }
+        assert.ok(outcome !== undefined, "the plain run never settled");
+        assert.equal(outcome.answer, "A directly answered question.");
     });
 
     it("reports status and usage", async () => {
