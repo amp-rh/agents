@@ -96,6 +96,12 @@ Or, from a checkout: `npm ci && npm run bridge:install` (symlink; live edits).
 Pi shows `CHANGELOG.md` entries after an update when `package.json`'s version
 increases.
 
+The repo doubles as the **base setup for the harness**: your own extensions
+(`extensions/*.ts`), skills (`skills/*/SKILL.md`), prompt templates
+(`prompts/*.md`), and themes (`themes/*.json`) load from their directories
+into every session on every machine that installed the package — see
+[`AGENTS.md`](AGENTS.md) for each slot's format.
+
 Layout and durable-system rules are in [`AGENTS.md`](AGENTS.md). Design
 decisions are recorded in [`docs/adr/`](docs/adr/):
 
