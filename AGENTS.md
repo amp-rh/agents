@@ -90,10 +90,10 @@ both be active:
   after pushes with `pi update --extensions`. pi clones, installs production
   deps, reconciles on update, and shows CHANGELOG.md entries when the version
   in package.json goes up. A tag or commit ref (`@v1`, `@<sha>`) pins.
-  Local equivalent understood by the same pipeline:
-  `pi install git:git://localhost/agents/pi-durable-bridge.git` against
-  `sources/agents/pi-durable-bridge.git` (served by `git daemon
-  --base-path=sources --export-all`).
+  The local git remote `local` (`sources/agents/pi-durable-bridge.git`,
+  served by `git daemon --base-path=sources --export-all`) exercises the
+  same pipeline: push with `git push local main`, install with
+  `pi install git:git://localhost/agents/pi-durable-bridge.git`.
 - **Dev mode (this checkout):** `npm run bridge:install` symlinks the
   extension; every local edit is live (reload with `/reload`). `npm run
   bridge:uninstall` before switching to package mode.
