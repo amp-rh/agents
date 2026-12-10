@@ -6,7 +6,8 @@
  * per storage).
  *
  * Run:
- *   node --experimental-strip-types src/server.ts --storage ./data/bridge.sqlite
+ *   node --experimental-strip-types src/server.ts --model openai/gpt-5.2 --storage ./data/bridge.sqlite
+ *   node --experimental-strip-types src/server.ts --help
  *
  * Protocol (one JSON object per line):
  *   request:  { "id": <n>, "op": "<name>", "args": { ... } }
@@ -26,18 +27,25 @@
  *   status            { } → scheduler state, live tasks, open submissions
  *   usage             { } → session token and cost totals
  *
- * `--faux` answers from a scripted in-process model (test/demo mode) and
- * `--no-approvals` disables the gate; production runs use neither.
+ * Model access is layered and model-agnostic: built-in pi-ai providers by id
+ * (`--provider`), custom OpenAI-compatible endpoints from a JSON config
+ * (`--models-config`, format in models.ts), or the scripted `--faux` provider
+ * for tests. `--no-approvals` disables the gate.
  */
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Models } from "@earendil-works/pi-ai";
 import { AssistantEntry, type Harness, type Submission, type TaskId } from "@earendil-works/pi-durable";
-import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { Approval, createAgentHarness, entryText, findApprovalRequests } from "./index.ts";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import {
+    Approval,
+    createAgentHarness,
+    defaultBridgeStorage,
+    entryText,
+    findApprovalRequests,
+    resolveServerModels,
+} from "./index.ts";
 // `./index.ts` does not import this module, so this facade import introduces no cycle.
 
 const context = BACKGROUND_CONTEXT;
@@ -195,20 +203,59 @@ function parseModel(model: string | undefined): [string | undefined, string | un
 }
 
 /** Runnable entry (node --experimental-strip-types server.ts ...). */
+const USAGE = `durable-bridge server: owns one storage, serves operations over stdio JSON.
+
+  node --experimental-strip-types src/server.ts <flags>
+
+Storage:
+  --storage <path>      SQLite file to own (default: <data>/durable-bridge/durable-bridge.sqlite,
+                        where <data> is $XDG_DATA_HOME, ~/.local/share, or %APPDATA%)
+
+Model access (combine freely; nothing is called until a run starts):
+  --model "p/id"        The root conversation's model, e.g. "openai/gpt-5.2" or
+                        "my-gateway/glm-5-3". Required unless --faux.
+  --provider <list>     Comma-separated built-in pi-ai provider ids to register, or "all".
+                        Each reads its standard env keys (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...).
+  --models-config <p>   JSON adding custom endpoints (see packages/agent-platform/src/models.ts
+                        for the format): baseUrl, api, apiKeyEnv, models[].
+  --faux                Scripted in-process provider (tests/demos only).
+
+Behavior:
+  --no-approvals        Run without the approval gate.
+  --help                This message.
+
+Protocol: one JSON object per line in, one out:
+  request  {"id":1,"op":"submit","args":{...}}
+  response {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}`;
+
+function flagValue(argv: string[], name: string): string | undefined {
+    const index = argv.indexOf(name);
+    return index >= 0 ? argv[index + 1] : undefined;
+}
+
 async function main(): Promise<void> {
     const argv = process.argv.slice(2);
-    const storage =
-        argv.includes("--storage") ? argv[argv.indexOf("--storage") + 1] : join(process.env.HOME ?? ".", ".pi/agent/data/durable-bridge.sqlite");
+    if (argv.includes("--help") || argv.includes("-h")) {
+        process.stdout.write(`${USAGE}\n`);
+        return;
+    }
+    const storage = flagValue(argv, "--storage") ?? defaultBridgeStorage();
     const faux = argv.includes("--faux");
     const noApprovals = argv.includes("--no-approvals");
-    const model = argv.includes("--model") ? argv[argv.indexOf("--model") + 1] : (faux ? "faux/faux-1" : undefined);
+    const model = flagValue(argv, "--model") ?? (faux ? "faux/faux-1" : undefined);
+    if (model === undefined) {
+        console.error("no model configured: pass --model provider/modelId (see --help)");
+        process.exit(2);
+    }
     mkdirSync(dirname(storage), { recursive: true });
 
-    let models: Models | undefined;
-    if (faux) {
-        const fauxHandle = fauxProvider();
-        const built = createModels();
-        built.setProvider(fauxHandle.provider);
+    const providers = flagValue(argv, "--provider")?.split(",").map((id) => id.trim()).filter((id) => id !== "");
+    const { models, faux: fauxHandle } = resolveServerModels({
+        providers,
+        modelsConfig: flagValue(argv, "--models-config"),
+        faux,
+    });
+    if (fauxHandle !== undefined) {
         fauxHandle.setResponses([
             // Test/demo script: ask for bash (parks on the approval gate), then wrap up;
             // a third, plain answer for a no-tool-call submission.
@@ -216,7 +263,6 @@ async function main(): Promise<void> {
             fauxAssistantMessage("The durable agent finished the bash call."),
             fauxAssistantMessage("A directly answered question."),
         ]);
-        models = built;
     }
 
     const { harness } = await createAgentHarness({

@@ -1,9 +1,10 @@
 export { createAgentHarness, type AgentHarness, type AgentHarnessOptions } from "./harness.ts";
+export { resolveServerModels, type ResolvedServerModels, type ResolveServerModelsOptions } from "./models.ts";
 export { createReportSink, type ReportListener } from "./report.ts";
 export { settingsFromFile, type PlatformSettings, type SettingsSource } from "./settings.ts";
 export { createApprovals, findApprovalRequests, type ApprovalRequest } from "./extensions/approvals.ts";
 export { Approval, JobDone } from "./signals.ts";
-export { entryText } from "./util.ts";
+export { entryText, agentDataDir, defaultBridgeStorage } from "./util.ts";
 
 /**
  * Facade re-exports: import builders from this package only.
