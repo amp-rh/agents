@@ -5,6 +5,11 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.1] - 2026-12-10
+
+- Sources directory: the repository now carries `sources/` (gitignored) for
+  git remotes used to test package installation locally.
+
 ## [1.0.0] - 2026-12-10
 
 - The durable bridge as a pi package: one visible `durable` router tool over
