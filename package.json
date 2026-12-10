@@ -10,7 +10,13 @@
         "apps/*"
     ],
     "pi": {
-        "extensions": ["./apps/pi-durable-bridge/extension.ts"]
+        "extensions": [
+            "./apps/pi-durable-bridge/extension.ts",
+            "./extensions/*.ts"
+        ],
+        "skills": ["./skills/*"],
+        "prompts": ["./prompts/*.md"],
+        "themes": ["./themes/*.json"]
     },
     "scripts": {
         "verify": "npm run lint && npm run typecheck && npm test",

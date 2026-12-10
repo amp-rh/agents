@@ -10,6 +10,10 @@ Durable agent infrastructure monorepo: a shared, portable harness base
 | `packages/agent-platform/` | The harness base. **Single entrypoint:** `createAgentHarness()`; builders (`defineTool`, `defineExtension`, `defineSignal`, `defineDoc`, `defineTask`, `hook`, `section`, `wrapTool`) are re-exported from `src/index.ts` — import from this package, not from pi-durable. `src/server.ts` is the durable server: the process that owns a storage and serves ops over stdio JSON. |
 | `apps/example-chat/` | Demo app: chat, crash/resume, approvals gate end to end (scripted faux model, no API key). |
 | `apps/pi-durable-bridge/` | The pi extension: one visible `durable` router tool over codemode sub-tools (`submit`, `result`, `approvals`, `decide`, `status`, `usage`), spawning the server as a child that owns the storage. |
+| `extensions/` | **Your custom pi extensions.** Drop a `.ts` here; the package manifest loads `./extensions/*.ts` in every session. `example.ts` is the annotated template to copy. |
+| `skills/` | **Your custom skills** (see skills/durable-agent for the format): directories with a `SKILL.md`, loaded via `./skills/*`. |
+| `prompts/`, `themes/` | Placeholder slots your prompt templates (`*.md`) and themes (`*.json`) will load from. |
+| `container/` | The containerized acceptance test (`Dockerfile`, `test-pi-bridge.sh`) and its runtime-free rehearsal (`rehearsal.sh`). |
 | `container/` | The containerized acceptance test (`Dockerfile`, `test-pi-bridge.sh`) and its runtime-free rehearsal (`rehearsal.sh`). |
 | `sources/` | Gitignored. Bare remotes for exercising pi's git-source package pipeline locally (`git daemon --base-path=sources --export-all`). |
 | `scripts/` | `install-pi-bridge.ts`, run as `npm run bridge:install` / `bridge:uninstall`. |
@@ -69,6 +73,11 @@ The pi bridge (durable tooling served in every pi session by default):
 # Add a new operation: extend the ops table in packages/agent-platform/src/server.ts
 # and register a matching codemode sub-tool in apps/pi-durable-bridge/extension.ts.
 ```
+
+This repo **is** the agent harness base: a pi package that carries the durable
+bridge plus everything you add — extensions in `extensions/`, skills in
+`skills/`, prompt templates in `prompts/`, themes in `themes/` — installed
+everywhere through one source.
 
 The pi bridge is distributed as a pi package (the root `package.json` is the
 manifest). Two install modes — pick exactly one per machine, they must not
