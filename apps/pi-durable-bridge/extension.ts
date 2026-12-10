@@ -2,8 +2,11 @@
  * The durable bridge for pi: one visible `durable` router tool over
  * codemode-exposed sub-tools, each spawning-and-sharing one durable server
  * process that owns the storage (one writer per storage; pi never opens the
- * SQLite file). Install globally by copying or symlinking this file into
- * `~/.pi/agent/extensions/`; hot-reload it there with `/reload`.
+ * SQLite file). Shipped in every session through the repo's package
+ * manifest (`pi install git:github.com/<you>/<repo>`, update with
+ * `pi update --extensions`); from a checkout, `npm run bridge:install`
+ * symlinks it into `~/.pi/agent/extensions/` (reload in a live session
+ * with `/reload`).
  *
  * Configuration (environment):
  *   DURABLE_BRIDGE_SERVER   absolute path to the server entry
@@ -30,6 +33,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createDurableBridgeClient } from "@your-org/agent-platform";
 import { Type } from "typebox";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const SERVER = process.env.DURABLE_BRIDGE_SERVER ?? resolve(import.meta.dirname, "../../packages/agent-platform/src/server.ts");
 const STORAGE = process.env.DURABLE_BRIDGE_STORAGE ?? join(homedir(), ".pi/agent/data/durable-bridge.sqlite");
@@ -57,6 +61,7 @@ export default function (pi: ExtensionAPI) {
 
     pi.registerTool({
         name: "durable_submit",
+        label: "Durable submit",
         description:
             "Hand a task to the durable agent. Returns immediately with the submission's state (wait: true instead waits for the whole run). Check the outcome with durable_result; if the run parks for approval, unblock it with durable_decide.",
         parameters: Type.Object({
@@ -89,12 +94,13 @@ export default function (pi: ExtensionAPI) {
                             : undefined,
                 },
             );
-            return { content: [{ type: "text", text: pretty(result) }] };
+            return { content: [{ type: "text", text: pretty(result) }], details: undefined };
         },
     });
 
     pi.registerTool({
         name: "durable_result",
+        label: "Durable result",
         description: "Fetch the outcome of a task submitted to the durable agent: its state while the run is open, its answer once settled.",
         parameters: Type.Object({
             request_id: Type.String({ description: "The request_id the task was submitted with." }),
@@ -102,23 +108,25 @@ export default function (pi: ExtensionAPI) {
         exposure: "codemode",
         async execute(_toolCallId, params) {
             const result = await client.request("result", { requestId: params.request_id }, { timeoutMs: SHORT });
-            return { content: [{ type: "text", text: pretty(result) }] };
+            return { content: [{ type: "text", text: pretty(result) }], details: undefined };
         },
     });
 
     pi.registerTool({
         name: "durable_approvals",
+        label: "Durable approvals",
         description: "List tool calls of the durable agent that are parked, waiting for a person's decision. No arguments.",
         parameters: Type.Object({}),
         exposure: "codemode",
         async execute() {
             const result = await client.request("approval_requests", {}, { timeoutMs: SHORT });
-            return { content: [{ type: "text", text: pretty(result) }] };
+            return { content: [{ type: "text", text: pretty(result) }], details: undefined };
         },
     });
 
     pi.registerTool({
         name: "durable_decide",
+        label: "Durable decide",
         description: "Deliver a person's decision on a parked tool call of the durable agent.",
         parameters: Type.Object({
             task_id: Type.Integer({ description: "Task id from durable_approvals." }),
@@ -131,34 +139,37 @@ export default function (pi: ExtensionAPI) {
             const args: Record<string, unknown> = { taskId: params.task_id, key: params.key, allow: params.allow };
             if (params.note !== undefined) args.note = params.note;
             const result = await client.request("decide", args, { timeoutMs: SHORT });
-            return { content: [{ type: "text", text: pretty(result) }] };
+            return { content: [{ type: "text", text: pretty(result) }], details: undefined };
         },
     });
 
     pi.registerTool({
         name: "durable_status",
+        label: "Durable status",
         description: "The durable agent's live runs, parked work, and open submissions. No arguments.",
         parameters: Type.Object({}),
         exposure: "codemode",
         async execute() {
             const result = await client.request("status", {}, { timeoutMs: SHORT });
-            return { content: [{ type: "text", text: pretty(result) }] };
+            return { content: [{ type: "text", text: pretty(result) }], details: undefined };
         },
     });
 
     pi.registerTool({
         name: "durable_usage",
+        label: "Durable usage",
         description: "Token and cost totals of the durable agent's sessions. No arguments.",
         parameters: Type.Object({}),
         exposure: "codemode",
         async execute() {
             const result = await client.request("usage", {}, { timeoutMs: SHORT });
-            return { content: [{ type: "text", text: pretty(result) }] };
+            return { content: [{ type: "text", text: pretty(result) }], details: undefined };
         },
     });
 
     pi.registerTool({
         name: "durable_reports",
+        label: "Durable reports",
         description:
             "Fault reports the durable agent's server has seen this run (faulted tasks, extension and host errors, storage failures). Empty when all is well. Check this when a run settles faulted or the server misbehaves.",
         parameters: Type.Object({
@@ -167,23 +178,25 @@ export default function (pi: ExtensionAPI) {
         exposure: "codemode",
         async execute(_toolCallId, params) {
             const result = await client.request("reports", { clear: params.clear ?? false }, { timeoutMs: SHORT });
-            return { content: [{ type: "text", text: pretty(result) }] };
+            return { content: [{ type: "text", text: pretty(result) }], details: undefined };
         },
     });
 
     pi.registerTool({
         name: "durable_conversations",
+        label: "Durable conversations",
         description: "List the durable agent's conversations (its persistent threads), newest first. No arguments.",
         parameters: Type.Object({}),
         exposure: "codemode",
         async execute() {
             const result = await client.request("conversations", {}, { timeoutMs: SHORT });
-            return { content: [{ type: "text", text: pretty(result) }] };
+            return { content: [{ type: "text", text: pretty(result) }], details: undefined };
         },
     });
 
     pi.registerTool({
         name: "durable_fork",
+        label: "Durable fork",
         description:
             "Fork a durable conversation: a new conversation inheriting the source's history and model, running as its own separate thread. The source keeps working untouched.",
         parameters: Type.Object({
@@ -198,12 +211,13 @@ export default function (pi: ExtensionAPI) {
             if (params.conversation_id !== undefined) args.conversationId = params.conversation_id;
             if (params.at !== undefined) args.at = params.at;
             const result = await client.request("fork", args, { timeoutMs: SHORT });
-            return { content: [{ type: "text", text: pretty(result) }] };
+            return { content: [{ type: "text", text: pretty(result) }], details: undefined };
         },
     });
 
     pi.registerTool({
         name: "durable_configure",
+        label: "Durable configure",
         description:
             "Reconfigure a durable conversation's model: use this when the configured model is wrong or unavailable (runs answer no_model). model: \"provider/modelId\" to set, or null to clear — clearing leaves the thread without a model, so its runs answer no_model until one is set. Default: the root conversation (every subsequent run); conversation_id: re-model that thread alone. Per-conversation models are pinned at fork time, so this does not retroactively change existing forks.",
         parameters: Type.Object({
@@ -217,7 +231,7 @@ export default function (pi: ExtensionAPI) {
             const args: Record<string, unknown> = { model: params.model };
             if (params.conversation_id !== undefined) args.conversationId = params.conversation_id;
             const result = await client.request("configure", args, { timeoutMs: SHORT });
-            return { content: [{ type: "text", text: pretty(result) }] };
+            return { content: [{ type: "text", text: pretty(result) }], details: undefined };
         },
     });
 
@@ -227,6 +241,7 @@ export default function (pi: ExtensionAPI) {
 
     pi.registerTool({
         name: "durable",
+        label: "Durable agent",
         description:
             "Run an operation on the durable agent harness: a persistent, crash-safe agent whose conversations live in its own storage. Pick `operation`, put that operation's arguments in `args`. Operations: submit - hand a task to the durable agent, returns immediately, or with wait: true streams progress and waits for the settled answer (args: request_id, message, conversation_id?, wait?; by default the task runs on the root conversation, a conversation_id picks a separate thread); result - fetch a submitted task's outcome or answer (args: request_id); conversations - list the durable agent's persistent threads, newest first, ids usable as submit's conversation_id (no args); fork - copy a conversation into a new separate thread with its history and model, for example one thread per project (args: conversation_id?, at?); approvals - list parked tool calls waiting for a person (no args); decide - give or deny one of those (args: task_id, key, allow, note?); status - live runs and open submissions (no args); usage - token and cost totals (no args); reports - fault reports the server has seen this run, empty when all is well (args: clear?); configure - change a conversation's model when it is wrong or unavailable (args: model, \"provider/modelId\" or null, conversation_id? to re-model one thread instead of the root; consider telling the user before using this).",
         parameters: Type.Object({
@@ -240,6 +255,7 @@ export default function (pi: ExtensionAPI) {
             const outcome = await ctx.executeTool(`durable_${params.operation}`, params.args ?? {}, { signal, onUpdate });
             return {
                 content: outcome.result.content ?? [],
+                details: undefined,
                 isError: outcome.isError || outcome.result.isError === true,
             };
         },
@@ -259,11 +275,3 @@ export default function (pi: ExtensionAPI) {
         },
     });
 }
-
-// Structural type for pi's ExtensionAPI; pi provides the real one at runtime.
-interface ExtensionAPI {
-    registerTool(tool: Record<string, unknown>): unknown;
-    on(event: string, handler: (event: unknown, ctx: unknown) => Promise<void> | void): unknown;
-    registerCommand(name: string, command: { description: string; handler: (args: string, ctx: { ui: { notify: (message: string, kind: string) => void } }) => Promise<void> }): unknown;
-}
-

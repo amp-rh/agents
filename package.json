@@ -1,7 +1,7 @@
 {
   "name": "pi-durable-bridge",
-  "version": "1.0.9",
-  "description": "Durable agent harness base and the pi bridge: one durable router tool (submit, result, approvals, decide, status, usage) served by a server process that owns the storage.",
+  "version": "1.0.10",
+  "description": "Durable agent harness base and the pi bridge: one `durable` router tool (submit, result, conversations, fork, approvals, decide, status, usage, reports, configure) served by a server process that owns the storage.",
   "keywords": [
     "pi-package"
   ],
@@ -40,7 +40,7 @@
     "demo:approve": "node --experimental-strip-types apps/example-chat/src/approvals.ts approve",
     "demo:deny": "node --experimental-strip-types apps/example-chat/src/approvals.ts deny",
     "demo:approvals": "node --experimental-strip-types apps/example-chat/src/approvals.ts",
-    "typecheck": "tsc --noEmit -p packages/agent-platform/tsconfig.json && tsc --noEmit -p apps/example-chat/tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/agent-platform/tsconfig.json && tsc --noEmit -p apps/example-chat/tsconfig.json && tsc --noEmit -p apps/pi-durable-bridge/tsconfig.json"
   },
   "engines": {
     "node": ">=22.6"
@@ -52,8 +52,19 @@
     "@earendil-works/pi-ai": "*"
   },
   "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.9.0",
     "@eslint/js": "^10.0.1",
     "eslint": "^10.16.0",
+    "typebox": "^1.4.9",
     "typescript-eslint": "^8.75.0"
-  }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/amp-rh/agents.git"
+  },
+  "bugs": {
+    "url": "https://github.com/amp-rh/agents/issues"
+  },
+  "homepage": "https://github.com/amp-rh/agents#readme"
 }

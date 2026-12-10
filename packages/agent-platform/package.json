@@ -1,6 +1,6 @@
 {
     "name": "@your-org/agent-platform",
-    "version": "0.1.0",
+    "version": "1.0.9",
     "description": "Shared Pi Durable harness: storage, registry, extensions, signals, and settings for every project.",
     "type": "module",
     "main": "src/index.ts",

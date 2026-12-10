@@ -5,6 +5,24 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/<you>/<repo>`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.10] - 2026-12-10
+
+- Deep review pass for GitHub readiness. The three shipped extensions
+  (bridge, gate, example) are now typed against pi's real ExtensionAPI
+  (a type-only import; nothing added to production installs) instead of
+  hand-rolled structural shims, and every registered tool carries the UI
+  label and structured `details` pi's tool-result contract expects.
+- CI now typechecks what it ships: the pi bridge app gets its own
+  tsconfig, and a root tsconfig covers extensions/, test/, and scripts/
+  (previously typechecked by nobody).
+- Regression test guarding the result op's commit idempotency: polling a
+  settled submission never appends duplicate answers to its conversation
+  (the settled record's stable id makes every commit an in-place update).
+- Repo hygiene: duplicate layout row removed, stale `npm test` and
+  package-description op lists corrected, `npm run backup` documented,
+  package metadata (license/repository/homepage) filled in, and the
+  agent-platform package version aligned with the release history.
+
 ## [1.0.9] - 2026-12-10
 
 - Sharpen durable_configure's model: null guidance: clearing leaves the

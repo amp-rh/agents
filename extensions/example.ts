@@ -13,12 +13,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
-
-// Structural type for pi's ExtensionAPI; pi provides the real one at runtime.
-interface ExtensionAPI {
-    registerTool(tool: Record<string, unknown>): unknown;
-    registerCommand(name: string, command: { description: string; handler: (args: string, ctx: { ui: { notify: (message: string, kind: string) => void } }) => Promise<void> }): unknown;
-}
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export default function (pi: ExtensionAPI) {
     const root = new URL("..", import.meta.url).pathname;
@@ -33,6 +28,7 @@ export default function (pi: ExtensionAPI) {
         async execute() {
             return {
                 content: [{ type: "text", text: JSON.stringify({ root, version, node: process.version }, null, 2) }],
+                details: undefined,
             };
         },
     });

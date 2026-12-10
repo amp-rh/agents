@@ -364,6 +364,70 @@ async function pollResult(requestId: string, answer: string | undefined): Promis
     throw new Error(`request ${requestId} never settled`);
 }
 
+describe("durable server commit idempotency", () => {
+    // The answer a settled run produces is committed to the conversation once,
+    // no matter how often `result` (or `wait`) observes the settled record:
+    // the entry carries the settled record's stable id, so re-committing is
+    // an in-place update. Guarded here because a regression would silently
+    // pollute every conversation with duplicate answers.
+    let own: ReturnType<typeof boot>;
+    const ownStorage = join(dir, "result-idem.sqlite");
+
+    before(async () => {
+        own = boot(ownStorage);
+        for (let attempt = 0; ; attempt++) {
+            try {
+                const info = await own.request("info", {}, 5_000);
+                assert.ok(info.ok);
+                return;
+            } catch (error) {
+                if (attempt >= 40) throw error;
+                await delay(500);
+            }
+        }
+    });
+
+    it("polling result after settle never appends duplicate answers", async () => {
+        const submitted = await own.request("submit", { requestId: "idem:1", content: "say the wrap-up line", wait: false });
+        assert.ok(submitted.ok, submitted.error);
+        // The faux script first asks for bash: it parks on the approval gate.
+        await pollOwn("idem:1", "parked");
+        const parked = (await own.request("approval_requests")).result as { requests: { taskId: number; key: string }[] };
+        assert.ok(parked.requests.length === 1, "expected one parked bash call");
+        const decided = await own.request("decide", { taskId: parked.requests[0].taskId, key: parked.requests[0].key, allow: true });
+        assert.ok(decided.ok, decided.error);
+        await pollOwn("idem:1", "done");
+
+        // Two extra observations of the settled record...
+        for (let i = 0; i < 2; i++) {
+            const again = await own.request("result", { requestId: "idem:1" });
+            assert.equal((again.result as { status: string }).status, "done");
+        }
+
+        // ...and the conversation still carries exactly one final answer entry.
+        // (A read-only connection is a viewer: safe alongside the live server.)
+        const { DatabaseSync } = await import("node:sqlite");
+        const db = new DatabaseSync(ownStorage, { readOnly: true });
+        const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((row) => String(row.name));
+        const entriesTable = tables.find((name) => name.endsWith("entries"))!;
+        const rows = db.prepare(`SELECT record FROM ${entriesTable} WHERE record LIKE '%pi.assistant%'`).all() as { record: string }[];
+        const answers = rows.filter((row) => row.record.includes("finished the bash call"));
+        assert.equal(answers.length, 1, `expected exactly one answer entry, saw ${answers.length}`);
+        db.close();
+    });
+
+    async function pollOwn(requestId: string, until: "parked" | "done"): Promise<void> {
+        for (let attempt = 0; attempt < 150; attempt++) {
+            const parked = (await own.request("approval_requests")).result as { requests: unknown[] };
+            const settled = (await own.request("result", { requestId })).result as { status?: string };
+            if (until === "parked" && parked.requests.length > 0) return;
+            if (until === "done" && settled.status === "done") return;
+            await delay(100);
+        }
+        throw new Error(`request ${requestId} never reached ${until}`);
+    }
+});
+
 describe("durable server token auth", () => {
     const secret = `test-secret-${Math.random().toString(36).slice(2)}`;
     let authed: ReturnType<typeof startServer>;

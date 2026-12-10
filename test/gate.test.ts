@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { assessCall } from "../extensions/gate.ts";
 
-const NOT_RISKY = [
+const NOT_RISKY: [string, Record<string, unknown>][] = [
     ["bash", { command: "ls -la" }],
     ["bash", { command: "rm notes.txt" }],
     ["bash", { command: "git push origin main" }],
@@ -16,7 +16,7 @@ const NOT_RISKY = [
     ["durable", { operation: "decide", args: { task_id: 12, key: "k", allow: false } }],
 ];
 
-const RISKY = [
+const RISKY: [string, Record<string, unknown>][] = [
     ["bash", { command: "rm -rf /tmp/scratch" }],
     ["bash", { command: "rm -r build/" }],
     ["bash", { command: "sudo apt-get install thing" }],

@@ -78,9 +78,10 @@ builders and passed to `createAgentHarness({ extensions: [...] })`; see
 ## Testing
 
 ```bash
-npm test          # unit tests (node:test): fast, no model, no storage
+npm test          # unit tests (node:test): faux model, temp storages, nothing real
 npm run verify    # what CI runs: lint + typecheck + tests
 npm run smoke     # persistence smoke test: open, close, reopen, same conversation
+npm run backup     # safe storage backup (verified, safe against a live server)
 ```
 
 ## Development
@@ -88,7 +89,7 @@ npm run smoke     # persistence smoke test: open, close, reopen, same conversati
 Installing the bridge on a machine (the repo is a [Pi package](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md)):
 
 ```bash
-pi install git:github.com/<you>/<repo>   # from GitHub
+pi install git:github.com/amp-rh/agents.git   # from GitHub
 pi update --extensions                  # after you push: reconciles + reinstalls
 ```
 

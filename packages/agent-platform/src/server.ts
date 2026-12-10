@@ -196,6 +196,9 @@ export async function createDurableServer(harness: Harness, options: DurableServ
                 await watch.stop(); // before the answer entry is committed below, so no duplicate update
             }
             if (settled.status === "done" && settled.type === "input") {
+                // Idempotent by construction: settled.answer is a record with a stable
+                // id, so every commit of it lands as the same entry row — a later
+                // `result` op call re-commits in place and never duplicates the answer.
                 const answer = await conversation.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
                 return { conversationId: conversation.id, submissionId: submission.id, status: "done", answer: entryText(answer) };
             }
@@ -216,6 +219,8 @@ export async function createDurableServer(harness: Harness, options: DurableServ
             if (record.status === "queued" || record.status === "placed") return { status: record.status };
             const settled = await submission.wait(context);
             if (settled.status === "done" && settled.type === "input") {
+                // Idempotent: same settled record id -> same entry row, so polling this
+                // op never appends duplicate answers to the conversation.
                 const answer = await conversation.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
                 return { status: "done", answer: entryText(answer) };
             }

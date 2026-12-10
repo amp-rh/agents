@@ -14,7 +14,6 @@ Durable agent infrastructure monorepo: a shared, portable harness base
 | `skills/` | **Your custom skills** (see skills/durable-agent for the format): directories with a `SKILL.md`, loaded via `./skills/*`. |
 | `prompts/`, `themes/` | Placeholder slots your prompt templates (`*.md`) and themes (`*.json`) will load from. |
 | `container/` | The containerized acceptance test (`Dockerfile`, `test-pi-bridge.sh`) and its runtime-free rehearsal (`rehearsal.sh`). |
-| `container/` | The containerized acceptance test (`Dockerfile`, `test-pi-bridge.sh`) and its runtime-free rehearsal (`rehearsal.sh`). |
 | `sources/` | Gitignored. Bare remotes for exercising pi's git-source package pipeline locally (`git daemon --base-path=sources --export-all`). |
 | `scripts/` | `install-pi-bridge.ts` (`npm run bridge:install` / `bridge:uninstall`), `backup-storage.ts` (`npm run backup` — safe against a live server). |
 | `docs/adr/` | Architecture decision records. Read 0001 before changing the platform's shape, and 0004 before touching the gate's headless defaults. |
@@ -40,7 +39,8 @@ npm install        # bootstrap the workspace
 npm run verify     # everything CI runs: lint + typecheck + tests
 npm run lint       # eslint over the whole repo
 npm run typecheck  # tsc --noEmit, per package
-npm test           # fast unit tests (node:test), no model, no storage
+npm test           # unit tests (node:test): faux model, temp storages, nothing real
+npm run backup     # safe storage backup, verified, even against a live server
 ```
 
 Full verification first; single-file feedback while iterating:
@@ -86,7 +86,7 @@ The pi bridge is distributed as a pi package (the root `package.json` is the
 manifest). Two install modes — pick exactly one per machine, they must not
 both be active:
 
-- **Package mode (GitHub):** `pi install git:github.com/<you>/<repo>`, update
+- **Package mode (GitHub):** `pi install git:github.com/amp-rh/agents.git`, update
   after pushes with `pi update --extensions`. pi clones, installs production
   deps, reconciles on update, and shows CHANGELOG.md entries when the version
   in package.json goes up. A tag or commit ref (`@v1`, `@<sha>`) pins.
