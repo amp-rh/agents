@@ -97,6 +97,12 @@ Or, from a checkout: `npm ci && npm run bridge:install` (symlink; live edits).
 Pi shows `CHANGELOG.md` entries after an update when `package.json`'s version
 increases.
 
+Real runs need a model: the server refuses to start without one, so export
+`DURABLE_BRIDGE_MODEL="provider/model-id"` (plus `--provider <name>` or
+`--models-config <path>` in `DURABLE_BRIDGE_ARGS`; `--faux` serves scripted
+answers). An unconfigured bridge rejects its first operation with that fix in
+the message, and the `/durable` command shows the current configuration.
+
 The repo doubles as the **base setup for the harness**: your own extensions
 (`extensions/*.ts`), skills (`skills/*/SKILL.md`), prompt templates
 (`prompts/*.md`), and themes (`themes/*.json`) load from their directories
@@ -113,7 +119,10 @@ decisions are recorded in [`docs/adr/`](docs/adr/):
 
 Security posture and threat model: [docs/security.md](docs/security.md).
 
-Conventional commits (`feat:`, `fix:`, `docs:`, ...). To add a project, create
+Conventional commits (`feat:`, `fix:`, `docs:`, ...) in commits and PR
+titles; the pull-request checklist lives in
+[`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md), the
+full convention in [`AGENTS.md`](AGENTS.md). To add a project, create
 `apps/<name>/`; to add shared tooling, a package under `packages/` with an ADR.
 The repository is scored by the
 [AgentReady](https://github.com/ambient-code/agentready) rubric in CI.

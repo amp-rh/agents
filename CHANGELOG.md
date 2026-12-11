@@ -5,6 +5,19 @@ field in `package.json` increases. Install this repository through git
 (`pi install git:github.com/amp-rh/agents.git`) and run `pi update --extensions`
 to reconcile.
 
+## [1.0.11] - 2026-12-11
+
+- An unconfigured bridge now explains itself. With no `DURABLE_BRIDGE_MODEL`
+  and no `--faux`, every operation fails up front with the fix in the message
+  (the server's "no model configured" stderr never reached pi callers before,
+  so a missing model looked like a crashed server: "durable server exited
+  (code 2)"). The shared client attaches the server's dying stderr tail to
+  its exit error, so any bad flag or storage path is self-diagnosing too,
+  and `/durable` shows the unset model instead of hiding the line.
+- The pull-request convention is documented (AGENTS.md, README pointer,
+  `.github/PULL_REQUEST_TEMPLATE.md` checklist: gates run locally, linked
+  issue, manual-verification note for bridge/server changes).
+
 ## [1.0.10] - 2026-12-10
 
 - Deep review pass for GitHub readiness. The three shipped extensions
