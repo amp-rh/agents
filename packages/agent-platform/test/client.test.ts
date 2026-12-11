@@ -1,9 +1,10 @@
 /**
  * Tests for the shared durable bridge client (`src/client.ts`) against a real
  * server process: request/response, token auth from the client side, error
- * propagation, progress updates during a wait:true submit, and the close-then-
- * respawn handoff — what the pi extension relies on, tested once here instead
- * of once per embedder.
+ * propagation, progress updates during a wait:true submit, the close-then-
+ * respawn handoff, and death diagnostics (a server that dies on spawn gets
+ * its stderr tail into the rejection) — what the pi extension relies on,
+ * tested once here instead of once per embedder.
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -65,6 +66,15 @@ describe("durable bridge client", () => {
             client.request("result", { requestId: "never-submitted" }, { timeoutMs: 10_000 }),
             /unknown requestId/,
         );
+    });
+
+    it("includes the server's dying stderr in the rejection", async () => {
+        // No --model, no --faux: the server refuses to start (exit 2) and
+        // stderr is the only place the reason is written. The rejection must
+        // carry that reason, not just the exit code.
+        const doomed = createDurableBridgeClient({ server: SERVER, storage: join(dir, "unconfigured.sqlite") });
+        clients.push(doomed);
+        await assert.rejects(doomed.request("info", {}, { timeoutMs: 10_000 }), /no model configured/);
     });
 
     it("streams progress updates of a wait:true submit before its response", async () => {

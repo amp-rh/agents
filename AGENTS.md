@@ -23,6 +23,7 @@ Durable agent infrastructure monorepo: a shared, portable harness base
 
 - **TypeScript, strict.** Files run directly via Node's `--experimental-strip-types` (Node 22.6+); no build step. Type declarations flow from the packages' `d.ts`.
 - **Conventional commits.** `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`, `ci:` — subject in imperative mood, no period.
+- **Pull requests.** The title uses the commit style above — a squash-merge makes it the commit. The description states: what changed and why; the gates run locally with a one-line result each (`npm run lint`, `npm run typecheck`, `npm test`, `npm run smoke` — CI runs the same four); a linked issue (`Closes #N`) when one exists; and, for bridge/server behavior changes, a short note on what was manually exercised. One concern per PR, small preferred. Harness-posture changes (protocol, gate defaults, platform shape) go through an ADR in `docs/adr/` first; the PR implements it. `.github/PULL_REQUEST_TEMPLATE.md` carries the checklist.
 - **pi-durable rules that will burn you:**
   - One process writes a storage at a time. A viewer is read-only; a second writer corrupts.
   - Conversations store extension *names*. Keep names stable across releases or stored conversations lose their extensions.

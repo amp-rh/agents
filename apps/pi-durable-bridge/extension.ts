@@ -31,24 +31,37 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { createDurableBridgeClient } from "@your-org/agent-platform";
+import { createDurableBridgeClient, type DurableBridgeClient } from "@your-org/agent-platform";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const SERVER = process.env.DURABLE_BRIDGE_SERVER ?? resolve(import.meta.dirname, "../../packages/agent-platform/src/server.ts");
 const STORAGE = process.env.DURABLE_BRIDGE_STORAGE ?? join(homedir(), ".pi/agent/data/durable-bridge.sqlite");
 const MODEL = process.env.DURABLE_BRIDGE_MODEL;
+const FAUX = (process.env.DURABLE_BRIDGE_ARGS ?? "").split(" ").includes("--faux");
 // One secret per pi process: each server this extension spawns is told it,
 // and only requests carrying it are honored (server-side: --token).
 const TOKEN = randomBytes(24).toString("hex");
 
-const client = createDurableBridgeClient({
-    server: SERVER,
-    storage: STORAGE,
-    model: MODEL,
-    args: process.env.DURABLE_BRIDGE_ARGS,
-    token: TOKEN,
-});
+// The server refuses to start without a model (exit 2), and its stderr does
+// not reach pi callers — so with neither a model nor --faux, fail each
+// operation here, up front, with the fix in the message.
+const UNCONFIGURED_MESSAGE =
+    'durable bridge is not configured: set DURABLE_BRIDGE_MODEL="provider/modelId" (plus --provider <name> or --models-config <path> in DURABLE_BRIDGE_ARGS) — the server refuses to start without a model; DURABLE_BRIDGE_ARGS="--faux" serves scripted answers without one';
+
+const client: DurableBridgeClient =
+    MODEL !== undefined || FAUX
+        ? createDurableBridgeClient({
+              server: SERVER,
+              storage: STORAGE,
+              model: MODEL,
+              args: process.env.DURABLE_BRIDGE_ARGS,
+              token: TOKEN,
+          })
+        : {
+              request: () => Promise.reject(new Error(UNCONFIGURED_MESSAGE)),
+              close: () => Promise.resolve(),
+          };
 const SHORT = 30_000;
 const RUN = 600_000; // a submit waits for its whole run, parked approvals included
 
@@ -269,7 +282,7 @@ export default function (pi: ExtensionAPI) {
         description: "Show the durable bridge configuration",
         handler: async (_args, ctx) => {
             ctx.ui.notify(
-                `server: ${existsSync(SERVER) ? SERVER : `${SERVER} (missing)`}\nstorage: ${STORAGE}${MODEL ? `\nmodel: ${MODEL}` : ""}`,
+                `server: ${existsSync(SERVER) ? SERVER : `${SERVER} (missing)`}\nstorage: ${STORAGE}\nmodel: ${MODEL ?? "(unset — set DURABLE_BRIDGE_MODEL; --faux in DURABLE_BRIDGE_ARGS for scripted answers)"}`,
                 "info",
             );
         },

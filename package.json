@@ -1,6 +1,6 @@
 {
   "name": "pi-durable-bridge",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "description": "Durable agent harness base and the pi bridge: one `durable` router tool (submit, result, conversations, fork, approvals, decide, status, usage, reports, configure) served by a server process that owns the storage.",
   "keywords": [
     "pi-package"

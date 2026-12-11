@@ -90,7 +90,21 @@ export function createDurableBridgeClient(options: DurableBridgeClientOptions): 
         if (options.model !== undefined) argv.push("--model", options.model);
         if (options.args !== undefined) argv.push(...options.args.split(" ").filter((arg) => arg !== ""));
         const server = spawn(process.execPath, ["--experimental-strip-types", ...argv], {
-            stdio: ["pipe", "pipe", "inherit"], // server diagnostics go to our stderr, protocol to stdout
+            stdio: ["pipe", "pipe", "pipe"], // protocol on stdout, diagnostics captured below
+        });
+        // The server's stderr is where it explains itself ("no model configured:
+        // ..."), but a pi caller cannot see this process's stderr — keep a capped
+        // tail and attach it to the death error, so a server that refuses to
+        // start reports the reason, not just the exit code.
+        let stderrLog = "";
+        server.stderr!.setEncoding("utf8");
+        server.stderr!.on("data", (chunk: string) => {
+            stderrLog += chunk;
+            if (stderrLog.length > 8192) stderrLog = stderrLog.slice(-4096); // keep the newest
+        });
+        server.stdin!.on("error", () => {
+            // Writing to a server that already died: the exit handler rejects the
+            // in-flight requests with the real reason; this is just EPIPE's echo.
         });
         server.stdout!.setEncoding("utf8");
         server.stdout!.on("data", (chunk: string) => {
@@ -121,7 +135,15 @@ export function createDurableBridgeClient(options: DurableBridgeClientOptions): 
             for (const entry of pending.values()) entry.reject(error);
             pending.clear();
         };
-        server.on("exit", (code) => died(new Error(`durable server exited (code ${code})`)));
+        server.on("exit", (code, signal) => {
+            const tail = stderrLog
+                .split("\n")
+                .filter((line) => line.trim() !== "")
+                .slice(-3)
+                .join(" | ");
+            const signalNote = signal === null ? "" : `, signal ${signal}`;
+            died(new Error(`durable server exited (code ${code}${signalNote})${tail === "" ? "" : `: ${tail}`}`));
+        });
         server.on("error", died);
         child = server;
         return server;
